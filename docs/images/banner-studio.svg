@@ -1,0 +1,137 @@
+<!--
+  STUDIO STYLE. The preset the user asked to see alongside the two custom renders.
+  The style itself is defined in references/styles/studio.md; the other two are
+  banner-custom.svg (light) and banner-custom-dark.svg.
+
+  BRIEF
+  Style mode: studio (preset), same brief and the same content as the custom pair, so the
+             three are comparable: only the skin changes.
+  Product:   MD Viewer - a small, fast desktop reader for Markdown files, for Windows
+  Audience:  the same README reader, on the dark dev-tool skin instead of the paper one
+  Evidence:  product-owned: the serif "M" mark (src-tauri/icons/icon-512.png), the CSS
+             tokens in src/styles.css, README.md
+  Theme:     dark, because studio is a dark style and because this is the app's other theme
+  Palette:   the studio skin - canvas #0B0C0E to #0E1117, grid #151820, panel #12141A,
+             card #171A21, stroke #262A33, divider #22262F, text #F5F7FA / #E8ECF2 /
+             #8A94A6 / #6B7484 - with the repo's own accent swapped into the accent role:
+             mint #74CBBD, which is the dark-theme accent token and the colour of the bar
+             beside the M in the logo. Studio's blue #5B8CFF keeps the second glow.
+  Metaphor:  the same claim as the custom pair - the app IS the document - carried by the
+             studio panel, which holds the app's window rather than the template's status
+             cards. The reading surface is the proof object.
+  Content:   identical to banner-custom.svg: all real, none invented, including the two
+             tab names, the pinned CODE bar, the fenced block with its language tag, the
+             serif heading and both alert sentences.
+
+  Three deliberate deviations from the template, all to keep it honest to the product:
+    - the panel holds the app's window, not the template's 2x2 grid of status cards. MD
+      Viewer has no build board to report; the thing worth showing is the reading surface
+      the user actually gets.
+    - the sparkline band is gone. A sparkline is "the product's own signal shape" and a
+      document reader has no series to plot; the chips and the keyboard line take that
+      band instead.
+    - the panel's chrome bar is the app's real toolbar - its tabs, its contents button,
+      its settings gear and its three window buttons - not studio's three coloured dots,
+      because the app is frameless: it really has no caption, and its buttons really are
+      these monochrome glyphs. The panel keeps studio's colour, weight and shadow.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400"
+     role="img" aria-label="MD Viewer - a small, fast desktop reader for Markdown files, for Windows">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B0C0E"/>
+      <stop offset="1" stop-color="#0E1117"/>
+    </linearGradient>
+    <radialGradient id="glowMint" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#74CBBD" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#74CBBD" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowBlue" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#5B8CFF" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#5B8CFF" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0 H0 V40" fill="none" stroke="#151820" stroke-width="1"/>
+    </pattern>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="18" stdDeviation="24" flood-color="#000000" flood-opacity="0.55"/>
+    </filter>
+  </defs>
+
+  <!-- background: the studio gradient, its grid, and the mint/blue glow pair -->
+  <rect width="1280" height="400" fill="url(#bg)"/>
+  <rect width="1280" height="400" fill="url(#grid)" opacity="0.55"/>
+  <ellipse cx="300" cy="200" rx="380" ry="230" fill="url(#glowMint)"/>
+  <ellipse cx="980" cy="150" rx="420" ry="260" fill="url(#glowBlue)"/>
+
+  <!-- left: brand and the same two claims, in the studio type scale and pill treatment -->
+  <text x="64" y="164" fill="#F5F7FA" font-size="84" font-weight="700" letter-spacing="-2"
+        font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">MD Viewer</text>
+  <text x="67" y="204" fill="#8A94A6" font-size="22"
+        font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">A small, fast desktop reader for</text>
+  <text x="67" y="234" fill="#8A94A6" font-size="22"
+        font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Markdown files.</text>
+
+  <rect x="64" y="260" width="248" height="26" rx="13" fill="#74CBBD" fill-opacity="0.14"/>
+  <text x="188" y="278" fill="#74CBBD" font-size="10" font-weight="700" letter-spacing="0.6" text-anchor="middle"
+        font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">GITHUB-FLAVOURED MARKDOWN</text>
+  <rect x="324" y="260" width="140" height="26" rx="13" fill="#171A21" stroke="#262A33"/>
+  <text x="394" y="278" fill="#8A94A6" font-size="10" font-weight="700" letter-spacing="0.6" text-anchor="middle"
+        font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">TAURI + RUST</text>
+
+  <text x="67" y="328" fill="#6B7484" font-size="13"
+        font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"><tspan fill="#E8ECF2" font-weight="600">Ctrl+O</tspan> to open · <tspan fill="#E8ECF2" font-weight="600">F5</tspan> to reload · drag &amp; drop</text>
+
+  <!-- right: the studio panel, holding the app -->
+  <rect x="556" y="44" width="672" height="312" rx="16" fill="#171A21" stroke="#262A33" stroke-width="1.5" filter="url(#shadow)"/>
+
+  <!-- the app's own toolbar, which is also its title bar: it has no caption -->
+  <path d="M572 44 h640 a16 16 0 0 1 16 16 v18 h-672 v-18 a16 16 0 0 1 16-16 z" fill="#12141A"/>
+  <line x1="556" y1="78" x2="1228" y2="78" stroke="#262A33"/>
+
+  <rect x="574" y="54" width="92" height="24" rx="7" fill="#1D2128" stroke="#262A33"/>
+  <text x="585" y="70" fill="#E8ECF2" font-size="11"
+        font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">sample.md</text>
+  <path d="M646 60 l8 8 M654 60 l-8 8" stroke="#8A94A6" stroke-width="1.3" stroke-linecap="round"/>
+
+  <rect x="678" y="54" width="124" height="24" rx="7" fill="#171A21" stroke="#262A33"/>
+  <text x="689" y="70" fill="#8A94A6" font-size="11"
+        font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">sample-notes.md</text>
+  <path d="M778 60 l8 8 M786 60 l-8 8" stroke="#8A94A6" stroke-width="1.3" stroke-linecap="round"/>
+
+  <!-- contents and settings, then the three window buttons, all unlabelled -->
+  <path d="M1082 56 h14 M1082 61 h8 M1082 66 h12" stroke="#8A94A6" stroke-width="1.5" stroke-linecap="round"/>
+  <g transform="translate(1106,53) scale(0.62)" fill="#8A94A6">
+    <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.37 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.57 1.62-.94l2.39.96c.22.07.47 0 .59-.22l1.92-3.32a.48.48 0 0 0-.12-.61l-2.03-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/>
+  </g>
+  <path d="M1146 61 h11" stroke="#8A94A6" stroke-width="1.6" stroke-linecap="round"/>
+  <rect x="1172" y="56" width="11" height="10" rx="1.5" fill="none" stroke="#8A94A6" stroke-width="1.6"/>
+  <path d="M1196 56 l10 10 M1206 56 l-10 10" stroke="#8A94A6" stroke-width="1.6" stroke-linecap="round"/>
+
+  <!-- the reading surface: the app's pinned section bar, then the document -->
+  <text x="578" y="104" fill="#6B7484" font-size="10" font-weight="600" letter-spacing="0.8"
+        font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">CODE</text>
+  <line x1="556" y1="112" x2="1228" y2="112" stroke="#22262F"/>
+
+  <rect x="578" y="130" width="628" height="80" rx="10" fill="#12141A"/>
+  <line x1="578" y1="154" x2="1206" y2="154" stroke="#22262F"/>
+  <text x="594" y="147" fill="#6B7484" font-size="9" font-weight="700" letter-spacing="0.8"
+        font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">POWERSHELL</text>
+  <text x="1190" y="147" fill="#6B7484" font-size="9" font-weight="700" letter-spacing="0.8" text-anchor="end"
+        font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">COPY</text>
+  <text x="594" y="188" fill="#E8ECF2" font-size="13.5"
+        font-family="ui-monospace, 'Cascadia Mono', 'Cascadia Code', Consolas, monospace">npm run tauri dev -- <tspan fill="#74CBBD">"samples\sample.md"</tspan></text>
+
+  <text x="578" y="248" fill="#F5F7FA" font-size="19" font-weight="600"
+        font-family="'Iowan Old Style', 'Palatino Linotype', Georgia, ui-serif, serif">Blockquotes and alerts</text>
+
+  <path d="M578 264 H1198 A8 8 0 0 1 1206 272 V282 A8 8 0 0 1 1198 290 H578 Z" fill="#12141A"/>
+  <rect x="578" y="264" width="3" height="26" fill="#74CBBD"/>
+  <text x="598" y="282" fill="#8A94A6" font-size="12"
+        font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Alerts are a GitHub extension. This one is informational.</text>
+
+  <path d="M578 300 H1198 A8 8 0 0 1 1206 308 V318 A8 8 0 0 1 1198 326 H578 Z" fill="#12141A"/>
+  <rect x="578" y="300" width="3" height="26" fill="#F5B942"/>
+  <text x="598" y="318" fill="#8A94A6" font-size="12"
+        font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">This one warns about something.</text>
+</svg>

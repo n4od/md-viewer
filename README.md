@@ -1,3 +1,5 @@
+![MD Viewer on a dark background: the app window with two documents open as tabs in its toolbar, a code block and two alerts](docs/images/banner-studio.png)
+
 # MD Viewer
 
 [![CI](https://github.com/n4od/md-viewer/actions/workflows/ci.yml/badge.svg)](https://github.com/n4od/md-viewer/actions/workflows/ci.yml)
@@ -9,10 +11,6 @@
 **A small, fast desktop reader for Markdown files.** Double-click a `.md` file in
 Windows Explorer and it opens, rendered — no browser, no editor chrome, no white
 flash before the text appears.
-
-![MD Viewer with two documents open as tabs in the title bar, showing a task list and a table with aligned columns](docs/images/app-light.png)
-
-<p align="center"><em>Two documents open as tabs in the title bar — the window has no caption, so the toolbar is it — with the reading surface running edge to edge.</em></p>
 
 ## Install
 
@@ -57,7 +55,7 @@ association and exits with 0 or 1, with no UI. Maintenance scripts live in
   position, session restore, find defaults and remembered window geometry, all in one
   settings dialog.
 
-![MD Viewer in dark theme, with the document name in the title bar](docs/images/app-dark.png)
+![MD Viewer showing the same Markdown document in its light theme and its dark theme, side by side](docs/images/banner-themes.png)
 
 ## Keyboard
 

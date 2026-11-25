@@ -57,6 +57,8 @@ association and exits with 0 or 1, with no UI. Maintenance scripts live in
 
 ![MD Viewer showing the same Markdown document in its light theme and its dark theme, side by side](docs/images/banner-themes.png)
 
+![The MD Viewer settings dialog: theme, text size, reading width, reading and document options](docs/images/banner-settings.png)
+
 ## Keyboard
 
 | Key | Action |
@@ -76,8 +78,6 @@ association and exits with 0 or 1, with no UI. Maintenance scripts live in
 
 Inside the tab strip: `←` `→` move between tabs, `Home` / `End` jump to the first and
 last, and a middle-click closes the tab under the pointer.
-
-![MD Viewer settings dialog: theme, text size, reading width, reading and document options](docs/images/app-settings.png)
 
 ## Requirements
 

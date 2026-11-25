@@ -281,10 +281,11 @@ useful to anyone changing the internals.
   keyboard. The depth lives in `docs/` — `architecture.md` (layout, Rust render path,
   IPC, frontend), `file-association.md`, `build-and-package.md` (builds, installer,
   registration, the verification checklist) and `performance.md`. Images are committed
-  under `docs/images/`: `banner-studio.svg` + `.png` is the README hero and
-  `banner-themes.svg` + `.png` shows both themes. Both are hand-written SVG rendered to
-  a 2x PNG by headless Chrome — keep the `.svg` next to its `.png`, because the SVG is
-  the thing to edit and the PNG is the thing GitHub shows.
+  under `docs/images/`: `banner-studio.svg` + `.png` is the README hero,
+  `banner-settings.svg` + `.png` is the settings dialog and `banner-themes.svg` + `.png`
+  shows both themes. All three are hand-written SVG rendered to a 2x PNG by headless
+  Chrome — keep the `.svg` next to its `.png`, because the SVG is the thing to edit and
+  the PNG is the thing GitHub shows.
   `CHANGELOG.md` records history; `ROADMAP.md` is
   forward-looking. Update the relevant one for user-visible changes — a change to how
   the app is built or registered belongs in `docs/build-and-package.md`, not the

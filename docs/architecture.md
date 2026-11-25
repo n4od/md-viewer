@@ -36,7 +36,7 @@ described separately because the boundary between them is the whole design.
 │  ├─ file-association.md           ProgIds, the document icon, "Open with"
 │  ├─ build-and-package.md          builds, installer, registration, troubleshooting
 │  ├─ performance.md                what the measured numbers mean
-│  └─ images/                       banners used by the README
+│  └─ images/                       banners used by the README, and the repo card
 ├─ samples/
 │  ├─ sample.md                     demo: every renderer path in one file
 │  ├─ sample-notes.md               linked from sample.md, for relative-link checks

@@ -1,0 +1,154 @@
+<!--
+  SOCIAL PREVIEW - the GitHub repo card, 1280 x 640 (2:1).
+
+  BRIEF
+  Style mode: studio skin, so it reads as the fourth member of the docs/images
+              family (banner-studio, banner-themes, banner-settings) rather than a
+              one-off. Same canvas gradient, same grid, same glow pair, same type
+              scale, same mint accent.
+  Product:   MD Viewer - a small, fast desktop reader for Markdown files, for Windows
+  Audience:  someone scrolling a timeline who has never heard of it. They see this card
+             at roughly 500px wide, so everything here is sized to survive that: one
+             wordmark, one claim, and a window that is legible rather than complete.
+  Evidence:  product-owned: the serif "M" mark (src-tauri/icons/icon-512.png), the CSS
+             tokens in src/styles.css, README.md, samples/sample.md (the heading, the
+             blockquote and both alert sentences), and the app's own toolbar markup
+             in src/index.html.
+  Theme:     dark. A card is a thumbnail, not a page; one theme reads at a glance and the
+             README already carries the light/dark pair.
+  Palette:   studio canvas #0B0C0E to #0E1117, grid #151820, panel #171A21, toolbar
+             #12141A, stroke #262A33, divider #22262F, text #F5F7FA / #E8ECF2 /
+             #8A94A6 / #6B7484, with the repo's mint #74CBBD in the accent role and
+             studio blue #5B8CFF kept for the second glow.
+  Metaphor:  the banner's claim - the app IS the document - at card scale. The window is
+             supporting evidence, not the subject; the wordmark carries the card.
+  Content:   all real, none invented: the two tab names, the pinned CODE bar, three
+             commands that appear in this repository's own docs, the sample document's
+             heading, its blockquote and its two alert sentences.
+  Sizing:    the window is deliberately sparse. At 500px on screen every line here is
+             still ~5px tall, so a denser document would turn to grey mush; fewer, larger
+             rows read as "a document" instead of "text".
+  Export:    the one image here rendered at 1x, not 2x. GitHub refuses a social preview
+             at 1 MB or over, and the 2x export of this file came to 1026 KB - the grid
+             is expensive because it is 1px lines over the whole canvas. The card is also
+             shown in a fixed slot rather than zoomed, so 1280x640 native is the right
+             size anyway. Simplify the background and 2x fits again.
+
+  This file is the source of truth; social-preview.png is the render.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640"
+     role="img" aria-label="MD Viewer - a small, fast desktop reader for Markdown files, for Windows">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B0C0E"/>
+      <stop offset="1" stop-color="#0E1117"/>
+    </linearGradient>
+    <radialGradient id="glowMint" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#74CBBD" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#74CBBD" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowBlue" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#5B8CFF" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#5B8CFF" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0 H0 V40" fill="none" stroke="#151820" stroke-width="1"/>
+    </pattern>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="20" stdDeviation="26" flood-color="#000000" flood-opacity="0.55"/>
+    </filter>
+  </defs>
+
+  <!-- background: the studio gradient, its grid, and the mint/blue glow pair -->
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <rect width="1280" height="640" fill="url(#grid)" opacity="0.55"/>
+  <ellipse cx="300" cy="330" rx="420" ry="300" fill="url(#glowMint)"/>
+  <ellipse cx="1010" cy="250" rx="450" ry="330" fill="url(#glowBlue)"/>
+
+  <!-- left: the mark, the wordmark, the claim, and two honest chips -->
+  <rect x="64" y="176" width="96" height="96" rx="22" fill="#171A21" stroke="#262A33" stroke-width="1.5"/>
+  <text x="104" y="242" fill="#F5F7FA" font-size="50" font-weight="600" text-anchor="middle"
+        font-family="'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, ui-serif, serif">M</text>
+  <rect x="132" y="196" width="5" height="56" rx="2.5" fill="#74CBBD"/>
+
+  <text x="182" y="250" fill="#F5F7FA" font-size="68" font-weight="700" letter-spacing="-1.5"
+        font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">MD Viewer</text>
+
+  <text x="64" y="330" fill="#8A94A6" font-size="24"
+        font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">A small, fast desktop reader for</text>
+  <text x="64" y="362" fill="#8A94A6" font-size="24"
+        font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Markdown files.</text>
+
+  <rect x="64" y="402" width="268" height="30" rx="15" fill="#74CBBD" fill-opacity="0.14"/>
+  <text x="198" y="422" fill="#74CBBD" font-size="10.5" font-weight="700" letter-spacing="0.6" text-anchor="middle"
+        font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">GITHUB-FLAVOURED MARKDOWN</text>
+  <rect x="346" y="402" width="150" height="30" rx="15" fill="#171A21" stroke="#262A33"/>
+  <text x="421" y="422" fill="#8A94A6" font-size="10.5" font-weight="700" letter-spacing="0.6" text-anchor="middle"
+        font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">TAURI + RUST</text>
+
+  <text x="64" y="482" fill="#6B7484" font-size="14"
+        font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"><tspan fill="#E8ECF2" font-weight="600">Ctrl+O</tspan> to open · <tspan fill="#E8ECF2" font-weight="600">F5</tspan> to reload · drag &amp; drop</text>
+
+  <!-- right: the app's window, held in the studio panel -->
+  <g transform="translate(576,100)">
+    <rect x="0" y="0" width="656" height="440" rx="16" fill="#171A21" stroke="#262A33" stroke-width="1.5" filter="url(#shadow)"/>
+
+    <!-- the app's own toolbar, which is also its title bar: it has no caption -->
+    <path d="M16 0 H640 A16 16 0 0 1 656 16 V36 H0 V16 A16 16 0 0 1 16 0 Z" fill="#12141A"/>
+    <line x1="0" y1="36" x2="656" y2="36" stroke="#262A33"/>
+
+    <rect x="18" y="8" width="96" height="24" rx="7" fill="#1D2128" stroke="#262A33"/>
+    <text x="30" y="24" fill="#E8ECF2" font-size="11"
+          font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">sample.md</text>
+    <path d="M92 14 l8 8 M100 14 l-8 8" stroke="#8A94A6" stroke-width="1.3" stroke-linecap="round"/>
+
+    <rect x="126" y="8" width="128" height="24" rx="7" fill="#171A21" stroke="#262A33"/>
+    <text x="138" y="24" fill="#8A94A6" font-size="11"
+          font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">sample-notes.md</text>
+    <path d="M232 14 l8 8 M240 14 l-8 8" stroke="#8A94A6" stroke-width="1.3" stroke-linecap="round"/>
+
+    <!-- contents and settings, then the three window buttons, all unlabelled -->
+    <path d="M508 14 h14 M508 19 h8 M508 24 h12" stroke="#8A94A6" stroke-width="1.5" stroke-linecap="round"/>
+    <g transform="translate(532,11) scale(0.62)" fill="#8A94A6">
+      <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.37 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.57 1.62-.94l2.39.96c.22.07.47 0 .59-.22l1.92-3.32a.48.48 0 0 0-.12-.61l-2.03-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/>
+    </g>
+    <path d="M566 19 h11" stroke="#8A94A6" stroke-width="1.6" stroke-linecap="round"/>
+    <rect x="590" y="14" width="11" height="10" rx="1.5" fill="none" stroke="#8A94A6" stroke-width="1.6"/>
+    <path d="M612 14 l10 10 M622 14 l-10 10" stroke="#8A94A6" stroke-width="1.6" stroke-linecap="round"/>
+
+    <!-- the reading surface: the pinned section bar, then the document -->
+    <text x="22" y="62" fill="#6B7484" font-size="10" font-weight="600" letter-spacing="0.8"
+          font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">CODE</text>
+    <line x1="0" y1="70" x2="656" y2="70" stroke="#22262F"/>
+
+    <rect x="22" y="88" width="612" height="146" rx="12" fill="#12141A"/>
+    <line x1="22" y1="124" x2="634" y2="124" stroke="#22262F"/>
+    <text x="38" y="115" fill="#6B7484" font-size="9" font-weight="700" letter-spacing="0.8"
+          font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">POWERSHELL</text>
+    <text x="618" y="115" fill="#6B7484" font-size="9" font-weight="700" letter-spacing="0.8" text-anchor="end"
+          font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">COPY</text>
+    <text x="38" y="152" fill="#E8ECF2" font-size="15.5"
+          font-family="ui-monospace, 'Cascadia Mono', 'Cascadia Code', Consolas, monospace">npm run tauri dev -- <tspan fill="#74CBBD">"samples\sample.md"</tspan></text>
+    <text x="38" y="182" fill="#E8ECF2" font-size="15.5"
+          font-family="ui-monospace, 'Cascadia Mono', 'Cascadia Code', Consolas, monospace">cargo test --manifest-path src-tauri/Cargo.toml</text>
+    <text x="38" y="212" fill="#E8ECF2" font-size="15.5"
+          font-family="ui-monospace, 'Cascadia Mono', 'Cascadia Code', Consolas, monospace">mdviewer.exe --register-default</text>
+
+    <text x="22" y="278" fill="#F5F7FA" font-size="26" font-weight="600"
+          font-family="'Iowan Old Style', 'Palatino Linotype', Georgia, ui-serif, serif">Blockquotes and alerts</text>
+
+    <rect x="22" y="296" width="3" height="24" fill="#343A44"/>
+    <text x="40" y="314" fill="#8A94A6" font-size="15"
+          font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">A plain blockquote, indented and quiet.</text>
+
+    <path d="M22 332 H626 A9 9 0 0 1 635 341 V353 A9 9 0 0 1 626 362 H22 Z" fill="#12141A"/>
+    <rect x="22" y="332" width="3" height="30" fill="#74CBBD"/>
+    <text x="44" y="353" fill="#8A94A6" font-size="14.5"
+          font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Alerts are a GitHub extension. This one is informational.</text>
+
+    <path d="M22 380 H626 A9 9 0 0 1 635 389 V401 A9 9 0 0 1 626 410 H22 Z" fill="#12141A"/>
+    <rect x="22" y="380" width="3" height="30" fill="#F5B942"/>
+    <text x="44" y="401" fill="#8A94A6" font-size="14.5"
+          font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">This one warns about something.</text>
+  </g>
+</svg>

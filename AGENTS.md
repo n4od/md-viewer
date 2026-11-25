@@ -283,9 +283,12 @@ useful to anyone changing the internals.
   registration, the verification checklist) and `performance.md`. Images are committed
   under `docs/images/`: `banner-studio.svg` + `.png` is the README hero,
   `banner-settings.svg` + `.png` is the settings dialog and `banner-themes.svg` + `.png`
-  shows both themes. All three are hand-written SVG rendered to a 2x PNG by headless
-  Chrome — keep the `.svg` next to its `.png`, because the SVG is the thing to edit and
-  the PNG is the thing GitHub shows.
+  shows both themes; `social-preview.svg` + `.png` is the repository card, which is
+  uploaded by hand in Settings → Social preview (GitHub reads no file and exposes no API
+  for it). All four are hand-written SVG rendered by headless Chrome — keep the `.svg`
+  next to its `.png`, because the SVG is the thing to edit and the PNG is the thing
+  GitHub shows. The three banners render at 2x; the card is the one at 1x (1280×640),
+  because GitHub refuses a preview of 1 MB or more and the 2x export passed it.
   `CHANGELOG.md` records history; `ROADMAP.md` is
   forward-looking. Update the relevant one for user-visible changes — a change to how
   the app is built or registered belongs in `docs/build-and-package.md`, not the

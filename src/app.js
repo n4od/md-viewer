@@ -1498,9 +1498,12 @@
     function resumeEnabled() { return getPref(RESUME_KEY, "on") !== "off"; }
     function reopenEnabled() { return getPref(REOPEN_KEY, "off") === "on"; }
     function rememberEnabled() { return getPref(GEOMETRY_KEY, "on") !== "off"; }
-    // Off by default, unlike the others: a launch check is a network request, and
-    // the README promises none at start-up unless the user asks for one.
-    function updateLaunchEnabled() { return getPref(UPDATE_KEY, "off") === "on"; }
+    // On by default: an updater most people never enable is an updater most people
+    // never use. The automatic check runs at most once a day - Rust owns that
+    // throttle - and it asks GitHub for a public manifest that says nothing about
+    // who is asking. `!== "off"` matches the Rust side, which treats a missing file
+    // as on.
+    function updateLaunchEnabled() { return getPref(UPDATE_KEY, "on") !== "off"; }
 
     var versionLoaded = false;
 

@@ -84,15 +84,20 @@ useful to anyone changing the internals.
   `cargo run` shows stale assets after frontend edits. Use the preview harness,
   or `npx tauri dev` (serves `src/` from disk) when the CLI is installed.
 - **Updates are checked in Rust, never from the frontend.** `setup()` reads
-  `check-updates.txt` (beside the window geometry) and spawns the launch check only when
-  it says `on`; the default is off, because the README promises no network request at
-  start-up and that promise is only true while the check is opt-in. The check emits
-  `md://update` *and* records the answer in `LastCheck`, because the check and the webview
-  race: the frontend subscribes first and only then calls `update_pending`, so a result
-  that landed while the page was still loading is not lost. `update_install` checks again
-  rather than trusting what the panel holds, so a stale UI installs the current release
-  instead of failing on a signature that moved. `app_version` returns the *packaged*
-  version, which is what the updater compares against — not `CARGO_PKG_VERSION`.
+  `check-updates.txt` (beside the window geometry) and spawns the launch check when it does
+  not say `off` — **the default is on**, because an updater most people never enable is an
+  updater most people never use, and the request is one for a public manifest that says
+  nothing about the user. `check-updates-at.txt` throttles the *automatic* check to once a
+  day (`check_is_due`, a free function so the boundary is tested without a clock); the
+  button in Settings is never throttled. A failed check does not record a timestamp, so an
+  offline launch tries again next time. The check emits `md://update` *and* records the
+  answer in `LastCheck`, because the check and the webview race: the frontend subscribes
+  first and only then calls `update_pending`, so a result that landed while the page was
+  still loading is not lost. `update_install` checks again rather than trusting what the
+  panel holds, so a stale UI installs the current release instead of failing on a
+  signature that moved, and it emits `md://update-progress` as chunks arrive (throttled to
+  ~8/s) so the panel can draw a bar. `app_version` returns the *packaged* version, which
+  is what the updater compares against — not `CARGO_PKG_VERSION`.
 - **The updater key is not in the repository.** `bundle.createUpdaterArtifacts` is on, so
   a local `tauri build` (bundling — not `--no-bundle`, and not `cargo build`) fails
   without `TAURI_SIGNING_PRIVATE_KEY`; that coupling is deliberate, since an update
@@ -338,7 +343,7 @@ useful to anyone changing the internals.
   README.
 - Licence is MIT (`LICENSE`, `Cargo.toml`, `package.json`). Don't relicense
   without an explicit instruction.
-- Version `0.8.3` lives in five places, four of them mechanical:
+- Version `0.8.4` lives in five places, four of them mechanical:
   `src-tauri/Cargo.toml`, `package.json`, `src-tauri/tauri.conf.json`,
   `package-lock.json` (`npm install` rewrites it) and the `app_version` stub in
   `preview/harness.html`; `Cargo.lock` picks it up on the next build. The README

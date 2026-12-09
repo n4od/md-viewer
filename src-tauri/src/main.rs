@@ -2110,7 +2110,10 @@ async fn check_for_update(app: &AppHandle) -> Result<Option<UpdateInfo>, String>
     let found = update.as_ref().map(describe_update);
 
     // Recorded even when the answer is "nothing newer", so `pending` means "the last
-    // answer" rather than "the last time something was found".
+    // answer" rather than "the last time something was found". This also starts the
+    // throttle window, so a manual check saves the next launch one.
+    record_check(app);
+
     if let Some(state) = app.try_state::<LastCheck>() {
         state.record(found.clone());
     }
@@ -2185,9 +2188,9 @@ async fn install_update(app: &AppHandle) -> Result<(), String> {
     app.restart();
 }
 
-/// The launch-check flag. Absent means off: the README promises no network request
-/// at start-up, so this is opt-in, and the file is what `setup()` reads before the
-/// webview exists.
+/// The launch-check flag. Absent means **on**: an updater most people never enable is
+/// an updater most people never use, and the check is one request for a public manifest
+/// that carries nothing about the user. `setup()` reads this before the webview exists.
 fn check_updates_path(app: &AppHandle) -> Option<PathBuf> {
     app.path()
         .app_local_data_dir()
@@ -2198,8 +2201,8 @@ fn check_updates_path(app: &AppHandle) -> Option<PathBuf> {
 fn checking_updates_on_launch(app: &AppHandle) -> bool {
     check_updates_path(app)
         .and_then(|path| std::fs::read_to_string(path).ok())
-        .map(|text| text.trim() == "on")
-        .unwrap_or(false)
+        .map(|text| text.trim() != "off")
+        .unwrap_or(true)
 }
 
 fn set_checking_updates_on_launch(app: &AppHandle, on: bool) {
@@ -2210,6 +2213,54 @@ fn set_checking_updates_on_launch(app: &AppHandle, on: bool) {
         let _ = std::fs::create_dir_all(dir);
     }
     let _ = std::fs::write(path, if on { "on" } else { "off" });
+}
+
+/// How often the *automatic* check is allowed to run. The button in Settings is never
+/// throttled — only the one that happens without being asked for.
+const CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
+
+fn last_check_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_local_data_dir()
+        .ok()
+        .map(|dir| dir.join("check-updates-at.txt"))
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+/// Whether an automatic check is due. A free function so the boundary can be tested
+/// without a clock or a filesystem.
+fn check_is_due(last: Option<u64>, now: u64) -> bool {
+    match last {
+        // saturating_sub: a clock that has moved backwards reads as "just checked"
+        // rather than as a reason to check on every single launch.
+        Some(at) => now.saturating_sub(at) >= CHECK_INTERVAL_SECS,
+        None => true,
+    }
+}
+
+fn launch_check_due(app: &AppHandle) -> bool {
+    let last = last_check_path(app)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| text.trim().parse::<u64>().ok());
+    check_is_due(last, now_secs())
+}
+
+/// Called when a check finishes. A failed one is not recorded, so an offline launch
+/// tries again next time instead of losing its turn to a request that never arrived.
+fn record_check(app: &AppHandle) {
+    let Some(path) = last_check_path(app) else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, now_secs().to_string());
 }
 
 #[tauri::command]
@@ -2628,11 +2679,11 @@ fn run(startup_path: Option<PathBuf>) {
                 restore_geometry(&window);
             }
 
-            // Off unless the user turned it on: the frontend owns the checkbox, and
-            // the flag lives in a file so this decision can be made before the
-            // webview exists. Spawned, not awaited - it is a network round trip and
-            // the window must not wait for it.
-            if checking_updates_on_launch(&handle) {
+            // On unless the user turned it off, and at most once a day. The frontend
+            // owns the checkbox and the flag lives in a file, so this decision can be
+            // made before the webview exists. Spawned, not awaited - it is a network
+            // round trip and the window must not wait for it.
+            if checking_updates_on_launch(&handle) && launch_check_due(&handle) {
                 spawn_launch_check(handle.clone());
             }
 
@@ -2731,6 +2782,31 @@ mod tests {
         let mut file = File::create(&path).expect("create temp file");
         file.write_all(contents).expect("write temp file");
         path
+    }
+
+    #[test]
+    fn launch_checks_are_throttled_to_one_a_day() {
+        let hour: u64 = 60 * 60;
+        let now: u64 = 1_000_000;
+
+        // Never checked: due.
+        assert!(check_is_due(None, now));
+
+        assert!(
+            !check_is_due(Some(now - 23 * hour), now),
+            "23 hours is too soon"
+        );
+        assert!(check_is_due(Some(now - 24 * hour), now), "a day is due");
+        assert!(
+            check_is_due(Some(now - 48 * hour), now),
+            "a two-day-old stamp is due"
+        );
+
+        // A clock that jumped backwards must not turn every launch into a check.
+        assert!(
+            !check_is_due(Some(now + hour), now),
+            "a stamp in the future is not due"
+        );
     }
 
     #[test]

@@ -359,10 +359,10 @@ var stopWatchdog = function () {};
   ok("and the Install button goes away", installBtn.hidden);
 
   const launchBox = doc.getElementById("opt-update-launch");
-  ok("the launch check is off by default", launchBox.checked === false);
+  ok("the launch check is on by default", launchBox.checked === true);
   launchBox.click();
   await tick();
-  is("turning it on mirrors the flag into Rust", win.__previewCheckUpdates, true);
+  is("turning it off mirrors the flag into Rust", win.__previewCheckUpdates, false);
 
   /* Download progress: the payload can be 80 MB, so the panel has to show movement
    * rather than one static sentence. */

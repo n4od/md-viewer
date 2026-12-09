@@ -8,6 +8,24 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Changes land under `[Unreleased]` first, in whichever of *Added*, *Changed*,
 *Fixed* or *Removed* fits; cutting a release renames that section to the version.
 
+## [0.8.4] - 2026-12-09
+
+### Changed
+
+- **The app checks for updates on start-up by default.** It used to be opt-in, off,
+  which kept a promise — "no network requests at start-up" — but made the updater
+  pointless: an update nobody is offered is an update nobody installs, and the people who
+  most need a fix are the ones who never open Settings. The check is one request for a
+  public release manifest and carries nothing about the user. It can still be turned off
+  in Settings, and the README now says what actually happens rather than claiming
+  silence.
+- **The automatic check runs at most once a day.** The button in Settings always checks
+  immediately; only the one that happens unbidden is throttled, and across restarts, not
+  just within a session. A check that fails — no network — does not count, so an offline
+  launch is not the one that loses its turn.
+- The settings line now reads *"The button always checks; that box adds one at start-up,
+  at most once a day."*
+
 ## [0.8.3] - 2026-12-09
 
 A patch that exists to be installed *by* 0.8.2. The progress bar added in 0.8.2 is drawn

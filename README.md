@@ -67,11 +67,10 @@ association and exits with 0 or 1, with no UI. Maintenance scripts live in
 - **Yours to adjust.** System/light/dark theme, text size, reading width, reading
   position, session restore, find defaults and remembered window geometry, all in one
   settings dialog.
-- **Updates itself, when asked.** Settings has *Check for updates*; a launch check is
-  opt-in and off by default, so an ordinary start still makes no network request. A
-  download is verified against a signing key before it installs, and the app restarts
-  into the new version. The installer itself is still unsigned, so the first install
-  is the one SmartScreen and Gatekeeper warn about.
+- **Updates itself.** Settings has *Check for updates*, and the app also checks once a
+  day at start-up unless you turn that off. A download is verified against a signing key
+  before it installs, and the app restarts into the new version. The installer itself is
+  still unsigned, so the first install is the one SmartScreen and Gatekeeper warn about.
 
 ![MD Viewer showing the same Markdown document in its light theme and its dark theme, side by side](docs/images/banner-themes.png)
 
@@ -112,10 +111,11 @@ last, and a middle-click closes the tab under the pointer.
 ## Deliberate limitations
 
 A viewer, by design: **read-only**, **no printing or PDF export**, **no telemetry or
-account**, **no network requests at start-up** — the update check is opt-in and off by
-default, so an ordinary launch opens a file and nothing else — and **no plugin system**.
-Multiple windows are also a non-goal — a window is a whole WebView2 process tree, so tabs
-carry several documents at flat cost.
+account** and **no plugin system**. The one request it makes on its own is the update
+check — at start-up, at most once a day, asking GitHub for a public release manifest that
+says nothing about who is asking. Turn that off in Settings and an ordinary launch opens a
+file and nothing else. Multiple windows are also a non-goal — a window is a whole WebView2
+process tree, so tabs carry several documents at flat cost.
 
 Each of these is argued rather than assumed, together with the things that *are*
 missing for smaller reasons, in [docs/limitations.md](docs/limitations.md).

@@ -62,14 +62,20 @@ useful to anyone changing the internals.
   no framework": if a change needs more room, raise it in the same commit and say why.
 - `.github/workflows/release.yml` is the other workflow: a tag (`v*`) creates a **draft**
   release, four jobs build `windows-x64`, `macos-arm64`, `macos-x64` and `linux-x64`, and
-  a `verify` job fails unless the draft holds *exactly* the nine expected assets — the
-  names are version-less because the README links to
-  `/releases/latest/download/<name>`, and the same job checks the README still carries
-  every link, so renaming an artifact without editing the README fails the release rather
-  than 404ing a download. Each build job also signs its update payload and writes its own
-  `latest-<key>.json` fragment — fragments, because only the job that built a platform
-  holds its `.sig` — which `verify` merges into `latest.json`, asserting all four platform
-  ids are present. It publishes `SHA256SUMS.txt` too. **macOS and Linux are never built
+  a `verify` job checks the draft against two lists — every asset in `required`
+  (Windows, Linux, `latest.json`) must be there, and nothing may be present that is not
+  in `allowed`. It also checks the README still links every asset name, so renaming one
+  fails the release rather than 404ing a download. Each build job signs its update payload
+  and writes its own `latest-<key>.json` fragment — fragments, because only the job that
+  built a platform holds its `.sig` — which `verify` merges into `latest.json`. It
+  publishes `SHA256SUMS.txt` too. **macOS is best-effort**: `build` carries
+  `continue-on-error: ${{ matrix.optional }}`, true for the two macOS legs, and `verify`
+  runs with `if: always()` so its verdict comes from the asset check rather than from
+  whether another job exited zero. On 2026-12-09 GitHub stopped assigning macOS runners
+  for three runs in a row — the job sat queued with no runner and died about 15 minutes
+  later, while Windows and Linux got runners in seconds — and one flaky runner was
+  blocking every platform's release. A release missing macOS warns on the run and in the
+  manifest's platform set instead of failing. **macOS and Linux are never built
   locally**, so a release run is usually their first real exercise: `cargo test` runs on
   each platform there, and a macOS bundling failure is the likeliest surprise.
   `bundle.targets` lists every platform's bundle in one config and the bundler builds only

@@ -317,7 +317,14 @@ The workflow has three stages:
 | :-- | :-- |
 | `prepare` | Creates a **draft** release for the tag. Nothing is published at any point in this workflow — a human publishes it. |
 | `build` | Four jobs in parallel: `windows-x64`, `macos-arm64`, `macos-x64` (cross-built from the Apple Silicon runner) and `linux-x64`. Each runs `cargo test` for the tag, builds its bundles, renames them to the release names and uploads them. |
-| `verify` | Fails unless the draft contains *exactly* the six expected assets, checks that the README links to every one of them, then downloads them again and publishes `SHA256SUMS.txt`. |
+| `verify` | Runs even if a build job failed, then checks the draft against two asset lists: everything in *required* (Windows, Linux, `latest.json`) must be present, and nothing outside *allowed* may be. Checks the README links every asset name, merges the per-platform manifest fragments into `latest.json`, and finally downloads the assets again to publish `SHA256SUMS.txt`. |
+
+**macOS is best-effort.** The two macOS build legs are marked `optional`, so a runner that
+never appears no longer takes the whole release with it: the release ships Windows and
+Linux, `latest.json` covers only the platforms that actually signed, and the run carries a
+warning naming what is missing. GitHub-hosted macOS runners are not always assigned — on
+2026-12-09 three consecutive runs had a macOS job sit queued with no runner and die after
+about 15 minutes, while Windows and Linux started in seconds.
 
 The asset names carry **no version**, because the README's download links are
 `/releases/latest/download/<name>` and those only keep resolving while the name is

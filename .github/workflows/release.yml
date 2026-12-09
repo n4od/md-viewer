@@ -79,23 +79,35 @@ jobs:
     name: Build (${{ matrix.slug }})
     needs: prepare
     runs-on: ${{ matrix.platform }}
+    # macOS is best-effort. GitHub-hosted macOS runners are not always assigned:
+    # on 2026-12-09 three runs in a row had a macOS job sit queued with no runner
+    # and die about 15 minutes later, while Windows and Linux got runners in
+    # seconds. When that happens the release should still ship the platforms that
+    # did build, with the manifest covering exactly those - rather than blocking
+    # every platform on the flakiest runner. `verify` turns a missing macOS into a
+    # warning it reports, not a failure.
+    continue-on-error: ${{ matrix.optional }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: windows-latest
+            optional: false
             args: ""
             slug: windows-x64
             key: windows-x86_64
           - platform: macos-latest
+            optional: true
             args: "--target aarch64-apple-darwin"
             slug: macos-arm64
             key: darwin-aarch64
           - platform: macos-latest
+            optional: true
             args: "--target x86_64-apple-darwin"
             slug: macos-x64
             key: darwin-x86_64
           - platform: ubuntu-22.04
+            optional: false
             args: ""
             slug: linux-x64
             key: linux-x86_64
@@ -356,6 +368,11 @@ jobs:
   verify:
     name: Verify the draft
     needs: [prepare, build]
+    # Runs even if `build` did not come out clean, because what this job is for is
+    # deciding whether the draft is publishable - and that decision belongs to the
+    # asset check below, not to whether some other job exited zero. A build that
+    # failed outright still fails here, on the missing required assets.
+    if: always() && needs.prepare.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -367,9 +384,9 @@ jobs:
           path: updater
           merge-multiple: true
 
-      # Four independent builds become one file - and a platform that silently
-      # produced no signature is caught here, because a manifest missing a platform
-      # is a platform whose users never get an update.
+      # Each build that produced a signature contributes a fragment; this merges
+      # them into the one file the app reads. Windows and Linux are required, macOS
+      # is not - see the `continue-on-error` note on `build`.
       - name: Assemble the update manifest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -388,11 +405,24 @@ jobs:
 
           platforms = {}
           for fragment in sorted(pathlib.Path("updater").glob("latest-*.json")):
-              platforms.update(json.loads(fragment.read_text(encoding="utf-8"))["platforms"])
+              # utf-8-sig, not utf-8: these are written by a redirection, and a byte-order
+              # mark from anywhere would otherwise fail the release with a JSONDecodeError
+              # naming the wrong problem.
+              platforms.update(json.loads(fragment.read_text(encoding="utf-8-sig"))["platforms"])
 
-          wanted = {"windows-x86_64", "darwin-aarch64", "darwin-x86_64", "linux-x86_64"}
-          if set(platforms) != wanted:
-              sys.exit(f"error: the manifest covers {sorted(platforms)}, expected {sorted(wanted)}")
+          required = {"windows-x86_64", "linux-x86_64"}
+          optional = {"darwin-aarch64", "darwin-x86_64"}
+
+          missing = required - set(platforms)
+          if missing:
+              sys.exit(f"error: the manifest is missing {sorted(missing)}; present: {sorted(platforms)}")
+
+          absent = sorted(optional - set(platforms))
+          if absent:
+              # Loud, because these users silently stop receiving updates until the
+              # next release that manages to build. GitHub is told as well, so it
+              # shows on the run rather than only in the log.
+              print(f"::warning::no signature for {', '.join(absent)} - this release will not update those platform(s)")
 
           manifest = {
               "version": tag.removeprefix("v"),
@@ -404,6 +434,7 @@ jobs:
           with open("latest.json", "w", encoding="utf-8") as handle:
               json.dump(manifest, handle, indent=2)
 
+          print(f"manifest covers: {sorted(platforms)}")
           print(json.dumps(manifest, indent=2))
           PY
 
@@ -447,38 +478,63 @@ jobs:
           # Let the draft settle before asking for it.
           sleep 20
 
-          # One artifact per platform and format. The list is closed on purpose:
-          # an asset nobody asked for means the pipeline changed underneath us.
-          # A missing one fails here rather than reaching a user.
-          expected=(
+          # Two lists now, because macOS is best-effort: everything in `required`
+          # must be there, and everything present must be in `allowed`. Nothing
+          # unexpected can slip in - the point of a closed list - while a macOS
+          # runner that never appeared no longer fails the release.
+          #
+          # The macOS entries are allowed only if the draft actually has them, which
+          # is what the subset comparison below checks; `latest.json` is required
+          # because `verify` just uploaded it.
+          required=(
             "MD-Viewer-windows-x64-setup.exe"
             "MD-Viewer-windows-x64-portable.exe"
-            "MD-Viewer-macos-arm64.dmg"
-            "MD-Viewer-macos-x64.dmg"
-            "MD-Viewer-macos-arm64-updater.tar.gz"
-            "MD-Viewer-macos-x64-updater.tar.gz"
             "MD-Viewer-linux-x64.deb"
             "MD-Viewer-linux-x64.AppImage"
             "latest.json"
           )
+          allowed=(
+            "${required[@]}"
+            "MD-Viewer-macos-arm64.dmg"
+            "MD-Viewer-macos-x64.dmg"
+            "MD-Viewer-macos-arm64-updater.tar.gz"
+            "MD-Viewer-macos-x64-updater.tar.gz"
+          )
 
-          printf '%s\n' "${expected[@]}" | sort > /tmp/expected.txt
+          printf '%s\n' "${required[@]}" | sort > /tmp/required.txt
+          printf '%s\n' "${allowed[@]}"  | sort > /tmp/allowed.txt
           # The checksum manifest is uploaded by the step below, so a re-run of
           # this job must not count it as an unexpected asset.
           gh release view "$tag" --json assets --jq '.assets[].name' \
             | grep -v '^SHA256SUMS.txt$' | sort > /tmp/actual.txt
 
-          echo "--- expected ---"
-          cat /tmp/expected.txt
-          echo "--- actual ---"
-          cat /tmp/actual.txt
+          echo "--- required ---"; cat /tmp/required.txt
+          echo "--- actual   ---"; cat /tmp/actual.txt
 
-          if ! diff -u /tmp/expected.txt /tmp/actual.txt; then
-            echo "::error::the draft is not exactly the expected artifact set"
+          # Present but not allowed: the pipeline changed underneath us.
+          if ! comm -13 /tmp/allowed.txt /tmp/actual.txt > /tmp/unexpected.txt; then
+            exit 1
+          fi
+          # Required but not present: a platform that was supposed to build did not.
+          if ! comm -23 /tmp/required.txt /tmp/actual.txt > /tmp/missing.txt; then
+            exit 1
+          fi
+          if [ -s /tmp/unexpected.txt ]; then
+            echo "::error::the draft holds an asset nobody asked for:"
+            cat /tmp/unexpected.txt
+            exit 1
+          fi
+          if [ -s /tmp/missing.txt ]; then
+            echo "::error::the draft is missing a required asset:"
+            cat /tmp/missing.txt
             exit 1
           fi
 
-          echo "All six artifacts are present, and nothing else."
+          macos_count=$(grep -c '^MD-Viewer-macos-' /tmp/actual.txt || true)
+          echo "required present, nothing unexpected; macOS assets: ${macos_count} of 4"
+          if [ "$macos_count" -eq 0 ]; then
+            echo "::warning::this release carries no macOS assets - those users get no update until the next one"
+          fi
 
       - name: Publish SHA-256 checksums
         env:

@@ -8,6 +8,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Changes land under `[Unreleased]` first, in whichever of *Added*, *Changed*,
 *Fixed* or *Removed* fits; cutting a release renames that section to the version.
 
+## [0.8.3] - 2026-12-09
+
+A patch that exists to be installed *by* 0.8.2. The progress bar added in 0.8.2 is drawn
+by the app doing the downloading, so 0.8.2 can never show it: it is already the newest
+release, and the older builds that *could* fetch something do not contain the bar. This
+version is what an installed 0.8.2 finds, and updating to it is the first time the whole
+path runs in one go — check, download with progress, verify the signature, replace,
+restart. There is no behaviour change here.
+
 ## [0.8.2] - 2026-12-09
 
 ### Added

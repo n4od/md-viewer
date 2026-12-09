@@ -67,6 +67,11 @@ association and exits with 0 or 1, with no UI. Maintenance scripts live in
 - **Yours to adjust.** System/light/dark theme, text size, reading width, reading
   position, session restore, find defaults and remembered window geometry, all in one
   settings dialog.
+- **Updates itself, when asked.** Settings has *Check for updates*; a launch check is
+  opt-in and off by default, so an ordinary start still makes no network request. A
+  download is verified against a signing key before it installs, and the app restarts
+  into the new version. The installer itself is still unsigned, so the first install
+  is the one SmartScreen and Gatekeeper warn about.
 
 ![MD Viewer showing the same Markdown document in its light theme and its dark theme, side by side](docs/images/banner-themes.png)
 
@@ -107,9 +112,10 @@ last, and a middle-click closes the tab under the pointer.
 ## Deliberate limitations
 
 A viewer, by design: **read-only**, **no printing or PDF export**, **no telemetry or
-account**, **no network requests at start-up**, **no auto-update** and **no plugin
-system**. Multiple windows are also a non-goal — a window is a whole WebView2 process
-tree, so tabs carry several documents at flat cost.
+account**, **no network requests at start-up** — the update check is opt-in and off by
+default, so an ordinary launch opens a file and nothing else — and **no plugin system**.
+Multiple windows are also a non-goal — a window is a whole WebView2 process tree, so tabs
+carry several documents at flat cost.
 
 Each of these is argued rather than assumed, together with the things that *are*
 missing for smaller reasons, in [docs/limitations.md](docs/limitations.md).
@@ -158,7 +164,7 @@ npm run bundle
 ```
 
 CI enforces the constraints as well as the tests: a **frontend size budget**
-(`src/` ≤ 118 KB, `app.js` ≤ 70 KB), the front-end suite in a headless browser,
+(`src/` ≤ 124 KB, `app.js` ≤ 75 KB), the front-end suite in a headless browser,
 `cargo fmt --check`, `cargo clippy -- -D warnings` and `cargo test` on Windows; on
 Ubuntu the same front-end suite runs in headless Chromium alongside
 `cargo check --all-targets` and `cargo test`, so neither the browser suite nor the Rust

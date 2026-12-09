@@ -27,8 +27,8 @@ useful to anyone changing the internals.
 | Purpose | Command |
 | :-- | :-- |
 | Fast compile gate | `cargo check --manifest-path src-tauri/Cargo.toml` |
-| All tests | `cargo test --manifest-path src-tauri/Cargo.toml` (33 pass, 1 ignored) |
-| Front-end tests | `node scripts/dev-server.js` → <http://localhost:8123/preview/tests.html> (91 checks, `RESULT: PASS`) |
+| All tests | `cargo test --manifest-path src-tauri/Cargo.toml` (34 pass, 1 ignored) |
+| Front-end tests | `node scripts/dev-server.js` → <http://localhost:8123/preview/tests.html> (97 checks, `RESULT: PASS`) |
 | One test | `cargo test --manifest-path src-tauri/Cargo.toml open_command -- --nocapture` |
 | UI iteration | `node scripts/dev-server.js` → <http://localhost:8123/preview/harness.html> |
 | Desktop layout | <http://localhost:8123/preview/wide.html> (1280×900 iframe) |
@@ -41,10 +41,11 @@ useful to anyone changing the internals.
 - `npm install` is needed once for the Tauri CLI (`tauri dev`, `tauri build`). The
   frontend does not need it: `node scripts/dev-server.js` has no dependencies.
 - CI lives in `.github/workflows/ci.yml` and has two jobs. **windows-latest** is the full
-  gate: a **frontend size budget** — `src/` ≤ 118 KB, `app.js` ≤ 70 KB, raised from
+  gate: a **frontend size budget** — `src/` ≤ 124 KB, `app.js` ≤ 75 KB, raised from
   80/46 KB when the 0.2.0 batch reached that ceiling, to 96/56 for tabs and the Phase 4
   items, to 108/62 for the settings panel, to 112/66 for the tab keyboard model and
-  session restore, and to 118/70 for the frameless title bar — then **the front-end
+  session restore, and to 118/70 for the frameless title bar, and to 124/75 for the
+  updater — then **the front-end
   tests** in a headless browser, then
   `cargo fmt --check`, `cargo check --all-targets`, `cargo clippy -- -D warnings`, then
   `cargo test`. **ubuntu-latest** installs Tauri's Linux prerequisites, then runs the
@@ -61,19 +62,40 @@ useful to anyone changing the internals.
   no framework": if a change needs more room, raise it in the same commit and say why.
 - `.github/workflows/release.yml` is the other workflow: a tag (`v*`) creates a **draft**
   release, four jobs build `windows-x64`, `macos-arm64`, `macos-x64` and `linux-x64`, and
-  a `verify` job fails unless the draft holds *exactly* the six expected assets — the
+  a `verify` job fails unless the draft holds *exactly* the nine expected assets — the
   names are version-less because the README links to
   `/releases/latest/download/<name>`, and the same job checks the README still carries
   every link, so renaming an artifact without editing the README fails the release rather
-  than 404ing a download. It publishes `SHA256SUMS.txt` and nothing else; there is no
-  updater and no signing. **macOS and Linux are never built locally**, so a release run
-  is usually their first real exercise: `cargo test` runs on each platform there, and a
-  macOS bundling failure is the likeliest surprise. `bundle.targets` lists every
-  platform's bundle in one config and the bundler builds only the ones that apply, so
-  adding a target needs no CI change.
+  than 404ing a download. Each build job also signs its update payload and writes its own
+  `latest-<key>.json` fragment — fragments, because only the job that built a platform
+  holds its `.sig` — which `verify` merges into `latest.json`, asserting all four platform
+  ids are present. It publishes `SHA256SUMS.txt` too. **macOS and Linux are never built
+  locally**, so a release run is usually their first real exercise: `cargo test` runs on
+  each platform there, and a macOS bundling failure is the likeliest surprise.
+  `bundle.targets` lists every platform's bundle in one config and the bundler builds only
+  the ones that apply, so adding a target needs no CI change.
 - HTML/CSS/JS are embedded at compile time (`frontendDist: ../src`), so plain
   `cargo run` shows stale assets after frontend edits. Use the preview harness,
   or `npx tauri dev` (serves `src/` from disk) when the CLI is installed.
+- **Updates are checked in Rust, never from the frontend.** `setup()` reads
+  `check-updates.txt` (beside the window geometry) and spawns the launch check only when
+  it says `on`; the default is off, because the README promises no network request at
+  start-up and that promise is only true while the check is opt-in. The check emits
+  `md://update` *and* records the answer in `LastCheck`, because the check and the webview
+  race: the frontend subscribes first and only then calls `update_pending`, so a result
+  that landed while the page was still loading is not lost. `update_install` checks again
+  rather than trusting what the panel holds, so a stale UI installs the current release
+  instead of failing on a signature that moved. `app_version` returns the *packaged*
+  version, which is what the updater compares against — not `CARGO_PKG_VERSION`.
+- **The updater key is not in the repository.** `bundle.createUpdaterArtifacts` is on, so
+  a local `tauri build` (bundling — not `--no-bundle`, and not `cargo build`) fails
+  without `TAURI_SIGNING_PRIVATE_KEY`; that coupling is deliberate, since an update
+  nothing can verify is worse than no updater. The private half lives in
+  `%USERPROFILE%\.tauri-updater\md-viewer\` alongside every other app's key, the public
+  half is in `tauri.conf.json`, and the two Actions secrets are written by
+  `scripts/set-updater-secrets.ps1` (dry run unless `-Apply`). This is **not** code
+  signing: the installers stay unsigned, so SmartScreen and Gatekeeper on a *first*
+  install are unchanged.
 
 ## Architecture (non-obvious parts)
 
@@ -310,7 +332,7 @@ useful to anyone changing the internals.
   README.
 - Licence is MIT (`LICENSE`, `Cargo.toml`, `package.json`). Don't relicense
   without an explicit instruction.
-- Version `0.7.0` lives in five places, four of them mechanical:
+- Version `0.8.0` lives in five places, four of them mechanical:
   `src-tauri/Cargo.toml`, `package.json`, `src-tauri/tauri.conf.json`,
   `package-lock.json` (`npm install` rewrites it) and the `app_version` stub in
   `preview/harness.html`; `Cargo.lock` picks it up on the next build. The README

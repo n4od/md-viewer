@@ -210,6 +210,19 @@
       </section>
 
       <section class="settings-group">
+        <h3>Updates</h3>
+        <label class="settings-row">
+          <span class="settings-label">Check for updates when the app starts</span>
+          <input id="opt-update-launch" type="checkbox" />
+        </label>
+        <p class="settings-note" id="opt-update-status">Updates are checked only when you ask, unless that box is on.</p>
+        <div class="settings-row">
+          <button id="opt-update-check" class="btn-ghost" type="button">Check for updates</button>
+          <button id="opt-update-install" class="btn-primary" type="button" hidden>Install and restart</button>
+        </div>
+      </section>
+
+      <section class="settings-group">
         <h3>About</h3>
         <p class="settings-about">MD Viewer <span id="opt-version">unknown</span> &middot; MIT licence</p>
         <p class="settings-about">

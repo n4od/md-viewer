@@ -21,6 +21,7 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use pulldown_cmark::{html, Options, Parser};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_updater::UpdaterExt;
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -2019,11 +2020,163 @@ fn reload(state: State<'_, Viewer>) -> Option<Document> {
     Some(load_document(&path))
 }
 
-/// The running version, for the About section of the settings panel, so the
-/// number shown can never drift from the binary.
+/// The version this build reports, for the About line in Settings.
+///
+/// Read from the packaged app rather than `CARGO_PKG_VERSION`: the updater compares
+/// against the version in `tauri.conf.json`, and showing the number it actually
+/// checks stops the UI from claiming a different one.
 #[tauri::command]
-fn app_version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+// ---------------------------------------------------------------------------
+// In-app updates
+// ---------------------------------------------------------------------------
+
+/// Emitted when a check finds a newer release. The `md://` namespace is the app's,
+/// not the plugin's.
+const EVENT_UPDATE: &str = "md://update";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateInfo {
+    version: String,
+    notes: Option<String>,
+    date: Option<String>,
+}
+
+/// The most recent check result.
+///
+/// The launch check and the webview race: the check needs a network round trip while
+/// the page is still loading. The frontend subscribes to the event and *then* reads
+/// this, so a result that arrived in between is not lost.
+#[derive(Default)]
+struct LastCheck {
+    available: Mutex<Option<UpdateInfo>>,
+}
+
+impl LastCheck {
+    /// `None` covers both "nothing newer" and "no check has finished yet". The UI
+    /// does not need to tell those apart: either way there is nothing to offer.
+    fn current(&self) -> Option<UpdateInfo> {
+        self.available.lock().ok().and_then(|guard| guard.clone())
+    }
+
+    fn record(&self, found: Option<UpdateInfo>) {
+        if let Ok(mut guard) = self.available.lock() {
+            *guard = found;
+        }
+    }
+}
+
+async fn check_for_update(app: &AppHandle) -> Result<Option<UpdateInfo>, String> {
+    let update = app
+        .updater()
+        .map_err(|error| error.to_string())?
+        .check()
+        .await
+        .map_err(|error| error.to_string())?;
+
+    let found = update.as_ref().map(describe_update);
+
+    // Recorded even when the answer is "nothing newer", so `pending` means "the last
+    // answer" rather than "the last time something was found".
+    if let Some(state) = app.try_state::<LastCheck>() {
+        state.record(found.clone());
+    }
+
+    Ok(found)
+}
+
+fn describe_update(update: &tauri_plugin_updater::Update) -> UpdateInfo {
+    UpdateInfo {
+        version: update.version.clone(),
+        notes: update.body.clone(),
+        date: update
+            .raw_json
+            .get("pub_date")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
+    }
+}
+
+fn spawn_launch_check(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        if let Ok(Some(info)) = check_for_update(&app).await {
+            let _ = app.emit(EVENT_UPDATE, &info);
+        }
+    });
+}
+
+async fn install_update(app: &AppHandle) -> Result<(), String> {
+    // Checked again rather than remembered. It is one small request, and re-reading
+    // the manifest is what makes a stale UI harmless: if the release moved on, this
+    // installs the newer one rather than failing on a signature that no longer
+    // matches.
+    let update = app
+        .updater()
+        .map_err(|error| error.to_string())?
+        .check()
+        .await
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "there is no newer release to install".to_string())?;
+
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|error| error.to_string())?;
+
+    // On Windows this line is never reached: the NSIS installer has already taken
+    // the process down. Everywhere else nothing restarts the app for us.
+    app.restart();
+}
+
+/// The launch-check flag. Absent means off: the README promises no network request
+/// at start-up, so this is opt-in, and the file is what `setup()` reads before the
+/// webview exists.
+fn check_updates_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_local_data_dir()
+        .ok()
+        .map(|dir| dir.join("check-updates.txt"))
+}
+
+fn checking_updates_on_launch(app: &AppHandle) -> bool {
+    check_updates_path(app)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|text| text.trim() == "on")
+        .unwrap_or(false)
+}
+
+fn set_checking_updates_on_launch(app: &AppHandle, on: bool) {
+    let Some(path) = check_updates_path(app) else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, if on { "on" } else { "off" });
+}
+
+#[tauri::command]
+async fn update_check(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
+    check_for_update(&app).await
+}
+
+#[tauri::command]
+fn update_pending(state: State<'_, LastCheck>) -> Option<UpdateInfo> {
+    state.current()
+}
+
+#[tauri::command]
+async fn update_install(app: AppHandle) -> Result<(), String> {
+    install_update(&app).await
+}
+
+#[tauri::command]
+fn set_check_updates(app: AppHandle, on: bool) {
+    set_checking_updates_on_launch(&app, on);
 }
 
 /// Whether the window's size and position should be carried across launches. The
@@ -2372,7 +2525,9 @@ fn run(startup_path: Option<PathBuf>) {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Viewer::default())
+        .manage(LastCheck::default())
         .invoke_handler(tauri::generate_handler![
             ready,
             initial_document,
@@ -2384,7 +2539,11 @@ fn run(startup_path: Option<PathBuf>) {
             default_status,
             filter_existing,
             app_version,
-            set_remember_geometry
+            set_remember_geometry,
+            update_check,
+            update_pending,
+            update_install,
+            set_check_updates
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -2414,6 +2573,14 @@ fn run(startup_path: Option<PathBuf>) {
             // Put the window back where it was last closed, before it is shown.
             if let Some(window) = handle.get_webview_window("main") {
                 restore_geometry(&window);
+            }
+
+            // Off unless the user turned it on: the frontend owns the checkbox, and
+            // the flag lives in a file so this decision can be made before the
+            // webview exists. Spawned, not awaited - it is a network round trip and
+            // the window must not wait for it.
+            if checking_updates_on_launch(&handle) {
+                spawn_launch_check(handle.clone());
             }
 
             Ok(())
@@ -2511,6 +2678,27 @@ mod tests {
         let mut file = File::create(&path).expect("create temp file");
         file.write_all(contents).expect("write temp file");
         path
+    }
+
+    #[test]
+    fn last_check_remembers_then_clears() {
+        let state = LastCheck::default();
+        assert!(state.current().is_none());
+
+        state.record(Some(UpdateInfo {
+            version: "0.9.0".to_string(),
+            notes: None,
+            date: None,
+        }));
+        assert_eq!(
+            state.current().map(|info| info.version),
+            Some("0.9.0".to_string())
+        );
+
+        // A release can be withdrawn between the check and the install. A stale
+        // offer that outlived it is the bug this guards: `None` has to clear.
+        state.record(None);
+        assert!(state.current().is_none());
     }
 
     #[test]

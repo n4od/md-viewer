@@ -29,15 +29,18 @@ jobs:
       # the settings panel, 108/62 -> 112/66 for the tab keyboard model (tablist
       # semantics, roving focus, Ctrl+Tab/Ctrl+W) and session restore, and
       # 112/66 -> 118/70 for the frameless title bar (drag region, the document name
-      # that the strip used to carry, three window buttons and their two glyphs).
+      # that the strip used to carry, three window buttons and their two glyphs), and
+      # 118/70 -> 124/75 for the updater (the Updates fieldset, the check/install
+      # flow and its five phases, and the event subscription that has to precede the
+      # catch-up read).
       # Still far below what a bundler or a framework would cost, which is what the
       # ceiling is for.
       - name: Frontend size budget
         working-directory: .
         shell: pwsh
         run: |
-          $totalBudget = 118KB
-          $jsBudget    = 70KB
+          $totalBudget = 124KB
+          $jsBudget    = 75KB
           $total = (Get-ChildItem src -File | Measure-Object -Property Length -Sum).Sum
           $js    = (Get-Item src/app.js).Length
           'src/ total {0:N1} KB of {1:N0} KB; app.js {2:N1} KB of {3:N0} KB' -f `

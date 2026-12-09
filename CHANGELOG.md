@@ -8,6 +8,37 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Changes land under `[Unreleased]` first, in whichever of *Added*, *Changed*,
 *Fixed* or *Removed* fits; cutting a release renames that section to the version.
 
+## [0.8.0] - 2026-12-09
+
+### Added
+
+- **MD Viewer can update itself.** Settings has an *Updates* section: **Check for
+  updates** asks GitHub whether a newer release exists, and when one does it offers to
+  install it — download, verify, replace, restart. A launch check is available but
+  **off by default**, because the app has always promised no network request at
+  start-up, and that promise only holds while the check is something you opt into.
+- **The download is verified before it installs.** Releases are signed with a minisign
+  key whose public half is compiled into the app, and a manifest or payload that does not
+  match is refused rather than installed. This is *not* code signing: the installers stay
+  unsigned, so SmartScreen and Gatekeeper still warn on a first install. The key is what
+  stops a substituted download, not what removes the OS warning.
+- **The first release carrying this cannot update itself** — nothing older knows how to
+  look. 0.8.0 is the version to install by hand; 0.8.1 exists so that an installed 0.8.0
+  has something to find, and is the release that proves the channel end to end.
+
+### Changed
+
+- **The version shown in Settings is now the packaged one** (`tauri.conf.json`) rather
+  than `CARGO_PKG_VERSION`. The updater compares against the packaged number, so the
+  About line and the thing being checked against can no longer disagree.
+- **The front-end size budget moved 118/70 → 124/75 KB** to pay for the Updates section,
+  the check/install flow with its five states, and the event subscription that has to
+  precede the catch-up read. `src/` is 120.0 KB of 124 and `app.js` 72.3 KB of 75.
+- **Building an installer locally now needs the updater key.** `createUpdaterArtifacts`
+  is on, so a `tauri build` without `TAURI_SIGNING_PRIVATE_KEY` set fails with *"A public
+  key has been found, but no private key"*. `cargo build` and `tauri build --no-bundle`
+  are unaffected, and CI sets both secrets.
+
 ## [0.7.0] - 2026-12-09
 
 ### Added

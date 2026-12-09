@@ -343,6 +343,27 @@ var stopWatchdog = function () {};
   await tick();
   is("find defaults move the find bar's own toggle", doc.getElementById("find-case").getAttribute("aria-pressed"), String(!wasCase));
 
+  /* The updater is driven by an event and by the check command, and the panel has to
+   * reflect both. A harness that silently resolved everything would pass this even if
+   * the wiring were missing, which is why the panel is asserted, not the promises. */
+  win.__previewEmit("md://update", { version: "9.9.9", notes: null, date: null });
+  await tick();
+  const installBtn = doc.getElementById("opt-update-install");
+  ok("an announced update offers Install", !installBtn.hidden && /9\.9\.9/.test(installBtn.textContent), installBtn.textContent);
+  ok("and the status line names it", /9\.9\.9/.test(doc.getElementById("opt-update-status").textContent), doc.getElementById("opt-update-status").textContent);
+
+  win.__previewUpdate = null;   // the next manual check finds nothing
+  doc.getElementById("opt-update-check").click();
+  await tick();
+  is("a manual check that finds nothing says so", doc.getElementById("opt-update-status").textContent, "You are up to date.");
+  ok("and the Install button goes away", installBtn.hidden);
+
+  const launchBox = doc.getElementById("opt-update-launch");
+  ok("the launch check is off by default", launchBox.checked === false);
+  launchBox.click();
+  await tick();
+  is("turning it on mirrors the flag into Rust", win.__previewCheckUpdates, true);
+
   const closed = new Promise(function (resolve) { panel.addEventListener("close", resolve, { once: true }); });
   panel.click();
   ok("a click outside closes the dialog", !panel.open);

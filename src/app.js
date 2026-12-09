@@ -1493,10 +1493,14 @@
     var RESUME_KEY = "mdviewer.resume";
     var REOPEN_KEY = "mdviewer.reopen";
     var GEOMETRY_KEY = "mdviewer.geometry";
+    var UPDATE_KEY = "mdviewer.updates";
 
     function resumeEnabled() { return getPref(RESUME_KEY, "on") !== "off"; }
     function reopenEnabled() { return getPref(REOPEN_KEY, "off") === "on"; }
     function rememberEnabled() { return getPref(GEOMETRY_KEY, "on") !== "off"; }
+    // Off by default, unlike the others: a launch check is a network request, and
+    // the README promises none at start-up unless the user asks for one.
+    function updateLaunchEnabled() { return getPref(UPDATE_KEY, "off") === "on"; }
 
     var versionLoaded = false;
 
@@ -1519,6 +1523,8 @@
       $("opt-position").checked = resumeEnabled();
       $("opt-reopen").checked = reopenEnabled();
       $("opt-geometry").checked = rememberEnabled();
+      $("opt-update-launch").checked = updateLaunchEnabled();
+      renderUpdate();
       $("opt-recent-count").textContent = String(readRecent().length);
 
       var options = find.readOptions();
@@ -1600,6 +1606,15 @@
       setPref(GEOMETRY_KEY, event.target.checked ? "on" : "off");
       invoke("set_remember_geometry", { on: event.target.checked }).catch(noop);
     });
+
+    $("opt-update-launch").addEventListener("change", function (event) {
+      setPref(UPDATE_KEY, event.target.checked ? "on" : "off");
+      // The flag has to live in Rust too: the check runs before the window exists,
+      // so `setup()` reads a file rather than asking the webview.
+      invoke("set_check_updates", { on: event.target.checked }).catch(noop);
+    });
+    $("opt-update-check").addEventListener("click", checkUpdates);
+    $("opt-update-install").addEventListener("click", installUpdate);
 
     $("opt-case").addEventListener("click", function () {
       var options = find.readOptions();
@@ -1800,6 +1815,83 @@
       if (active) { dropzone.hidden = false; } else { dropzone.hidden = true; }
     }
 
+    /* ---------- updates ---------- */
+
+    // The check lives in Rust and reports by event; this side only reflects what it
+    // was told. "Nothing newer" and "no check yet" look identical on screen, which is
+    // the point - neither is worth a message.
+    var updatePhase = "idle";
+    var updateFound = null;
+    var updateError = null;
+
+    function renderUpdate() {
+      var status = $("opt-update-status");
+      var check = $("opt-update-check");
+      var install = $("opt-update-install");
+      if (!status || !check || !install) return;
+
+      var text = "";
+      if (updateError) text = updateError;
+      else if (updatePhase === "checking") text = "Checking...";
+      else if (updatePhase === "installing") text = "Downloading and installing; the app will restart.";
+      else if (updatePhase === "current") text = "You are up to date.";
+      else if (updatePhase === "available" && updateFound) text = "Version " + updateFound.version + " is available.";
+
+      status.textContent = text;
+      check.disabled = updatePhase === "checking" || updatePhase === "installing";
+      install.hidden = !(updatePhase === "available" && updateFound);
+      if (!install.hidden) install.textContent = "Install " + updateFound.version + " and restart";
+    }
+
+    function announceUpdate(info) {
+      if (!info || !info.version) return;
+      // The event and the catch-up read can both deliver the same update. Say it once.
+      if (updatePhase === "available" && updateFound && updateFound.version === info.version) return;
+      updatePhase = "available";
+      updateFound = info;
+      updateError = null;
+      renderUpdate();
+      toast("Version " + info.version + " is available - open Settings to install it");
+    }
+
+    function checkUpdates() {
+      updatePhase = "checking";
+      updateError = null;
+      renderUpdate();
+      invoke("update_check")
+        .then(function (found) {
+          if (found) { announceUpdate(found); return; }
+          updatePhase = "current";
+          updateFound = null;
+          renderUpdate();
+          toast("You are up to date");
+        })
+        .catch(function (error) {
+          updatePhase = "idle";
+          updateError = "Could not check for updates: " + String((error && error.message) || error);
+          renderUpdate();
+        });
+    }
+
+    function installUpdate() {
+      updatePhase = "installing";
+      updateError = null;
+      renderUpdate();
+      invoke("update_install")
+        .then(function () {
+          // Reaching here means the process did not go away, which is not what a
+          // finished install looks like. Put the button back rather than claim it
+          // worked.
+          updatePhase = "available";
+          renderUpdate();
+        })
+        .catch(function (error) {
+          updatePhase = "available";
+          updateError = "Could not install: " + String((error && error.message) || error);
+          renderUpdate();
+        });
+    }
+
     /* ---------- Tauri events ---------- */
 
     function subscribe() {
@@ -1820,6 +1912,13 @@
       listen("md://drag", function (event) {
         setDragOverlay(!!(event.payload && event.payload.active));
       });
+      // Subscribe first, then read the last result: a launch check that finished
+      // while the page was loading has already emitted, so the event is gone and
+      // only the recorded answer remains.
+      listen("md://update", function (event) { announceUpdate(event.payload); })
+        .then(function () { return invoke("update_pending"); })
+        .then(function (found) { if (found) announceUpdate(found); })
+        .catch(noop);
     }
 
     /* ---------- startup ---------- */

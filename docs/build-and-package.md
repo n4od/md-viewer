@@ -86,6 +86,22 @@ npm run build              # tauri build --no-bundle (exe only)
 npm run test               # cargo test
 ```
 
+`tauri build` also **signs the update payload**, so it needs the updater key in the
+environment. Without it the build stops with *"A public key has been found, but no
+private key"* — deliberately, because an update nothing can verify is worse than no
+updater. The key is not in this repository (see [Releasing](#releasing) for where it
+lives and why):
+
+```powershell
+$key = Join-Path $env:USERPROFILE '.tauri-updater\md-viewer'
+$env:TAURI_SIGNING_PRIVATE_KEY          = Get-Content "$key\updater.key" -Raw
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = Get-Content "$key\password.txt" -Raw
+npx tauri build
+```
+
+`cargo build --release` and `tauri build --no-bundle` need none of this: only bundling
+produces the `.sig` files.
+
 Run the produced `MD Viewer_0.4.0_x64-setup.exe`, install, then double-click any
 `.md` file. If Windows asks which app to use, pick **MD Viewer** and tick
 *Always use this app*.
@@ -313,6 +329,8 @@ unchanged from release to release:
 | `MD-Viewer-windows-x64-portable.exe` | the same release binary, uninstalled |
 | `MD-Viewer-macos-arm64.dmg` / `MD-Viewer-macos-x64.dmg` | the `.app`, wrapped |
 | `MD-Viewer-linux-x64.deb` / `MD-Viewer-linux-x64.AppImage` | Debian package and AppImage |
+| `MD-Viewer-macos-arm64-updater.tar.gz` / `-x64-` | the `.app` as an *update payload* — macOS is the only platform that needs one, because an `.app` cannot be replaced in place |
+| `latest.json` | the update manifest, merged in `verify` from one fragment per platform |
 
 Three things worth knowing before cutting a tag:
 
@@ -320,9 +338,24 @@ Three things worth knowing before cutting a tag:
   Developer account behind them, so Windows SmartScreen warns on first run and macOS
   Gatekeeper needs right-click → **Open**. `verify` publishes checksums because a
   checksum is the only integrity signal an unsigned release has.
-- **There is no updater**, so nothing here writes a `latest.json` and no signing key is
-  required. Adding one is a feature change, not a workflow change — see the note in
-  `AGENTS.md`.
+- **There is an updater, and the key that signs it lives outside this repository.**
+  `bundle.createUpdaterArtifacts` is on, so `tauri build` signs the update payload with
+  `TAURI_SIGNING_PRIVATE_KEY`, and the workflow exits early (naming the missing secret)
+  if a platform produced no `.sig`. The private key is in
+  `%USERPROFILE%\.tauri-updater\md-viewer\` with every other app's, never in the repo;
+  the public half is in `tauri.conf.json`. Losing the private half means no future
+  release can be signed and every installed copy has to be replaced by hand.
+  Re-provision the two Actions secrets with
+  `scripts/set-updater-secrets.ps1` (it does a dry run unless given `-Apply`).
+  **This is not code signing** — the installers stay unsigned, and SmartScreen and
+  Gatekeeper still warn on a first install.
+- **The update manifest is merged, never hand-edited.** Each platform job writes its own
+  `latest-<key>.json` fragment, because only that job holds the signature; `verify`
+  merges the four into `latest.json` and refuses if any platform is missing. Its URLs are
+  tag-pinned, so a client that read the manifest just before a new release cannot be
+  handed the wrong bytes.
+- **A tag that does not match `Cargo.toml` is refused**, and the asset names carry no
+  version for the same reason as above.
 - **The file association is Windows-only.** The macOS and Linux bundles are the same
   viewer without the registry work; the *Set as default* controls hide themselves when
   `default_status` reports `supported: false`.

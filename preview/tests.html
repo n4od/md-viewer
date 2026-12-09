@@ -364,6 +364,26 @@ var stopWatchdog = function () {};
   await tick();
   is("turning it on mirrors the flag into Rust", win.__previewCheckUpdates, true);
 
+  /* Download progress: the payload can be 80 MB, so the panel has to show movement
+   * rather than one static sentence. */
+  const updateBar = doc.getElementById("opt-update-progress");
+  const updateFill = doc.getElementById("opt-update-progress-fill");
+  ok("no bar before anything is downloading", updateBar.hidden);
+
+  win.__previewEmit("md://update-progress", { downloaded: 30 * 1024 * 1024, total: 60 * 1024 * 1024, installing: false });
+  await tick();
+  ok("downloading reveals the bar", !updateBar.hidden);
+  is("the bar reports the percentage", updateBar.getAttribute("aria-valuenow"), "50");
+  // Compared as a number: the CSSOM normalises "50.0%" to "50%" on read-back, so an
+  // exact string match would be testing the browser, not the code.
+  ok("the fill tracks it", parseFloat(updateFill.style.width) === 50, "width=" + updateFill.style.width);
+  ok("and the text names the size", /50% of 60 MB/.test(doc.getElementById("opt-update-status").textContent), doc.getElementById("opt-update-status").textContent);
+
+  win.__previewEmit("md://update-progress", { installing: true });
+  await tick();
+  is("installation pins the bar at done", updateBar.getAttribute("aria-valuenow"), "100");
+  ok("and says the app will restart", /Installing/.test(doc.getElementById("opt-update-status").textContent), doc.getElementById("opt-update-status").textContent);
+
   const closed = new Promise(function (resolve) { panel.addEventListener("close", resolve, { once: true }); });
   panel.click();
   ok("a click outside closes the dialog", !panel.open);

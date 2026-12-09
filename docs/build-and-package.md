@@ -279,7 +279,7 @@ Get-Content $dom -Raw | Select-String 'data-result="pass"'
 Use `127.0.0.1`, not `localhost`: the dev server binds IPv4 only. `ci.yml` does the
 same with a 60-second budget, trying Edge first and falling back to Chrome.
 
-The 91 checks cover the render path (heading ids, outline parity, table wrappers, copy
+The 104 checks cover the render path (heading ids, outline parity, table wrappers, copy
 buttons, every token class, rewritten image sources), the pinned title, the lightbox,
 tabs (in one toolbar row), the title bar and its window buttons, the settings dialog
 including its scroll lock, per-document reading position, and progressive rendering

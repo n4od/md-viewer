@@ -1823,17 +1823,37 @@
     var updatePhase = "idle";
     var updateFound = null;
     var updateError = null;
+    // The bytes of the payload being fetched. `total` is 0 until the server has said
+    // how large it is, which is why the text falls back to "Downloading X MB".
+    var updateBytes = { downloaded: 0, total: 0 };
+    var updateInstalling = false;
+
+    function updatePercent() {
+      if (updateInstalling) return 100;
+      if (!updateBytes.total) return 0;
+      return Math.min(100, Math.max(0, (updateBytes.downloaded / updateBytes.total) * 100));
+    }
+
+    function megabytes(bytes) {
+      return (bytes / (1024 * 1024)).toFixed(bytes >= 10 * 1024 * 1024 ? 0 : 1) + " MB";
+    }
 
     function renderUpdate() {
       var status = $("opt-update-status");
       var check = $("opt-update-check");
       var install = $("opt-update-install");
-      if (!status || !check || !install) return;
+      var bar = $("opt-update-progress");
+      var fill = $("opt-update-progress-fill");
+      if (!status || !check || !install || !bar || !fill) return;
 
       var text = "";
       if (updateError) text = updateError;
       else if (updatePhase === "checking") text = "Checking...";
-      else if (updatePhase === "installing") text = "Downloading and installing; the app will restart.";
+      else if (updatePhase === "installing") {
+        if (updateInstalling) text = "Installing; the app will restart.";
+        else if (updateBytes.total) text = "Downloading " + Math.round(updatePercent()) + "% of " + megabytes(updateBytes.total) + "...";
+        else text = "Downloading " + megabytes(updateBytes.downloaded) + "...";
+      }
       else if (updatePhase === "current") text = "You are up to date.";
       else if (updatePhase === "available" && updateFound) text = "Version " + updateFound.version + " is available.";
 
@@ -1841,6 +1861,28 @@
       check.disabled = updatePhase === "checking" || updatePhase === "installing";
       install.hidden = !(updatePhase === "available" && updateFound);
       if (!install.hidden) install.textContent = "Install " + updateFound.version + " and restart";
+
+      // The bar exists only while bytes are moving; between updates it would be a
+      // permanently empty slot in the panel.
+      var busy = updatePhase === "installing";
+      bar.hidden = !busy;
+      if (busy) {
+        var percent = updatePercent();
+        fill.style.width = percent.toFixed(1) + "%";
+        bar.setAttribute("aria-valuenow", String(Math.round(percent)));
+      }
+    }
+
+    function onUpdateProgress(progress) {
+      if (!progress) return;
+      updateInstalling = !!progress.installing;
+      if (!updateInstalling) {
+        if (typeof progress.downloaded === "number") updateBytes.downloaded = progress.downloaded;
+        if (typeof progress.total === "number") updateBytes.total = progress.total;
+      }
+      updatePhase = "installing";
+      updateError = null;
+      renderUpdate();
     }
 
     function announceUpdate(info) {
@@ -1876,6 +1918,8 @@
     function installUpdate() {
       updatePhase = "installing";
       updateError = null;
+      updateInstalling = false;
+      updateBytes = { downloaded: 0, total: 0 };
       renderUpdate();
       invoke("update_install")
         .then(function () {
@@ -1919,6 +1963,9 @@
         .then(function () { return invoke("update_pending"); })
         .then(function (found) { if (found) announceUpdate(found); })
         .catch(noop);
+      // Progress is fire-and-forget: it only ever paints a bar that is already on
+      // screen, and a missed tick is invisible because the next one is 120 ms away.
+      listen("md://update-progress", function (event) { onUpdateProgress(event.payload); });
     }
 
     /* ---------- startup ---------- */

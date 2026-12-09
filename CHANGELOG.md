@@ -8,6 +8,20 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Changes land under `[Unreleased]` first, in whichever of *Added*, *Changed*,
 *Fixed* or *Removed* fits; cutting a release renames that section to the version.
 
+## [0.8.2] - 2026-12-09
+
+### Added
+
+- **The update shows its progress.** Downloading used to be one static sentence, which
+  does not survive contact with the payload: the Linux AppImage is **81 MB**. The Updates
+  section now has a thin bar and a line that counts up — *Downloading 42% of 81 MB…*, then
+  *Installing; the app will restart.* Progress is emitted from Rust as chunks arrive, and
+  throttled to about eight updates a second so an 80 MB download cannot flood the IPC
+  channel. The first chunk is sent immediately, so the bar appears at once rather than
+  after the first 120 ms of silence.
+- **The bar only exists while bytes are moving.** Between updates it would be a
+  permanently empty slot in the panel, so it stays hidden until an install starts.
+
 ## [0.8.1] - 2026-12-09
 
 A patch that exists to be found. 0.8.0 introduced the updater, and a release that

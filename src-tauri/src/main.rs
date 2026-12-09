@@ -2038,12 +2038,41 @@ fn app_version(app: AppHandle) -> String {
 /// not the plugin's.
 const EVENT_UPDATE: &str = "md://update";
 
+/// Emitted while the payload downloads, and once more when installation starts.
+const EVENT_UPDATE_PROGRESS: &str = "md://update-progress";
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UpdateInfo {
     version: String,
     notes: Option<String>,
     date: Option<String>,
+}
+
+/// Emitted while an update is being fetched, then once when the installer starts.
+///
+/// The two shapes are deliberately different: during the download `downloaded` and
+/// `total` are meaningful, and once the bytes are in they are not — the installer
+/// gives no progress of its own, and on Windows the process is already going away.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProgress {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    downloaded: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total: Option<u64>,
+    installing: bool,
+}
+
+fn emit_progress(app: &AppHandle, downloaded: Option<u64>, total: Option<u64>, installing: bool) {
+    let _ = app.emit(
+        EVENT_UPDATE_PROGRESS,
+        UpdateProgress {
+            downloaded,
+            total,
+            installing,
+        },
+    );
 }
 
 /// The most recent check result.
@@ -2122,8 +2151,32 @@ async fn install_update(app: &AppHandle) -> Result<(), String> {
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "there is no newer release to install".to_string())?;
 
+    // The payload is up to ~80 MB — the Linux AppImage — so the download reports as it
+    // goes. Chunks arrive far faster than a UI can use them, so emissions are throttled
+    // to about eight a second, except the first, which paints the bar immediately
+    // instead of leaving it empty for the first 120 ms.
+    let mut downloaded: u64 = 0;
+    let mut total: Option<u64> = None;
+    let mut last = std::time::Instant::now();
+    let mut first = true;
+
     update
-        .download_and_install(|_, _| {}, || {})
+        .download_and_install(
+            |chunk, content_length| {
+                downloaded += chunk as u64;
+                if content_length.is_some() {
+                    total = content_length;
+                }
+                if first || last.elapsed() >= Duration::from_millis(120) {
+                    first = false;
+                    last = std::time::Instant::now();
+                    emit_progress(app, Some(downloaded), total, false);
+                }
+            },
+            // Installation reports nothing of its own: it is a local extract-and-replace,
+            // and on Windows the installer has already taken this process down by then.
+            || emit_progress(app, None, None, true),
+        )
         .await
         .map_err(|error| error.to_string())?;
 

@@ -8,6 +8,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Changes land under `[Unreleased]` first, in whichever of *Added*, *Changed*,
 *Fixed* or *Removed* fits; cutting a release renames that section to the version.
 
+## [0.8.1] - 2026-12-09
+
+A patch that exists to be found. 0.8.0 introduced the updater, and a release that
+introduces the updater cannot update itself — nothing older knows how to look. There is no
+behaviour change here. This version is what an installed 0.8.0 finds when it checks, and
+installing it from 0.8.0's *Check for updates* is what proves the channel end to end.
+
 ## [0.8.0] - 2026-12-09
 
 ### Added

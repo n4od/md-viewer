@@ -140,14 +140,30 @@ jobs:
           FOUND=""
 
           # Bundles are named after the version Tauri read from Cargo.toml, so
-          # matching on it does two jobs at once: it cannot pick up a stale
-          # installer left in the target directory by an earlier build (that
-          # directory accumulates them — this repo has one per release back to
-          # 0.1.0 locally, and a restored cache can bring them along), and it fails
-          # the release when a tag was cut without bumping the version, which is
-          # otherwise a release whose artifacts disagree with its own tag.
-          version="${{ needs.prepare.outputs.tag }}"
-          version="${version#v}"
+          # that is what the globs below match. Matching on the tag instead would
+          # have broken every pre-release tag: v0.7.0-rc.1 still produces "0.7.0"
+          # bundles. Reading it here also keeps a stale installer out of the
+          # release - the target directory accumulates one per build, and a
+          # restored cache brings them along.
+          # `sed` alone, not `sed | head`: under `pipefail` a SIGPIPE from `head`
+          # closing early would fail the step. There is exactly one `^version` line.
+          version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' src-tauri/Cargo.toml)
+          if [ -z "$version" ]; then
+            echo "::error::could not read the version from src-tauri/Cargo.toml" >&2
+            exit 1
+          fi
+
+          # ...but the tag still has to agree with it, or the release ships files
+          # that disagree with its own tag. A pre-release suffix is allowed, so
+          # v0.7.0-rc.1 is fine against version 0.7.0; a bare mismatch is not.
+          tag="${{ needs.prepare.outputs.tag }}"
+          case "$tag" in
+            "v${version}"|"v${version}"-*) ;;
+            *)
+              echo "::error::tag ${tag} does not match version ${version} in src-tauri/Cargo.toml - bump the version before tagging" >&2
+              exit 1
+              ;;
+          esac
 
           # Expand globs in the shell rather than shelling out to `find`, so a
           # pattern that matches nothing cannot become an empty argument.

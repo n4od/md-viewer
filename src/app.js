@@ -265,7 +265,8 @@
       var list = readRecent().filter(function (item) { return item.path !== doc.path; });
       list.unshift({ path: doc.path, name: doc.name, dir: doc.dir, at: Date.now() });
       try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 6))); } catch (_) {}
-      renderRecent();
+      // The rendered list belongs to the welcome screen; it is rebuilt by
+      // prepareWelcome() when that screen is next shown.
     }
 
     function renderRecent() {
@@ -560,7 +561,17 @@
       openPath(neighbour);
     }
 
+    /* The recent list and the default-app status are the welcome screen's, and
+     * nothing else reads them, so they are built when it is shown rather than at
+     * startup - a launch with a document on the command line never gets here. */
+    function prepareWelcome() {
+      renderRecent();
+      pruneRecent();
+      refreshDefaultStatus();
+    }
+
     function showWelcome() {
+      prepareWelcome();
       document.body.classList.remove("has-doc");
       welcome.hidden = false;
       docEl.hidden = true;
@@ -1813,10 +1824,12 @@
 
     /* ---------- startup ---------- */
 
-    renderRecent();
-    pruneRecent();
+    // The welcome screen is the only thing that ever reads the recent list or the
+    // shell's default-app status, and a launch that names a document never shows
+    // it. Building both here meant doing visible-to-nobody work (a registry read
+    // for the default handler, among it) before the document was even fetched,
+    // so they are built when a welcome screen is actually shown instead.
     subscribe();
-    refreshDefaultStatus();
     initWindowControls();
 
     invoke("initial_document")

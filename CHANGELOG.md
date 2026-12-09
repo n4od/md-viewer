@@ -8,6 +8,40 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Changes land under `[Unreleased]` first, in whichever of *Added*, *Changed*,
 *Fixed* or *Removed* fits; cutting a release renames that section to the version.
 
+## [0.7.0] - 2026-12-09
+
+### Added
+
+- **macOS and Linux builds.** Releases are no longer Windows-only: each one carries a
+  `.dmg` for Apple Silicon and for Intel, and a `.deb` plus an `.AppImage` for Linux x64,
+  alongside the NSIS installer and the portable `.exe`. They are built by
+  `.github/workflows/release.yml` from a tag, and every asset name is now version-less so
+  the README's `/releases/latest/download/…` links keep resolving from release to release.
+  The builds are unsigned, so Windows SmartScreen warns on first run and macOS Gatekeeper
+  needs a right-click → **Open**.
+- **The macOS and Linux builds are viewers only.** Reading, tabs, find, the outline, live
+  reload and the settings panel all work; claiming a file type does not. The *Set as
+  default* controls hide themselves when the platform reports no association support,
+  because registering a handler is a per-user registry task on Windows with no portable
+  equivalent.
+
+### Changed
+
+- **Start-up is about 9% faster.** Every launch built the welcome screen's recent list,
+  pruned it against the filesystem and read the registry for the default-handler status —
+  all before the document was even fetched. Launched with a document, which is how the app
+  is normally started, that screen is never shown, so it was work nobody could see, queued
+  ahead of the request for the document itself. Those three now run when a welcome screen
+  is actually shown. Five measured runs each on the release build: 1080 ms median to a
+  visible window before, 986 ms after.
+
+### Fixed
+
+- **A tag published without bumping the version fails the release** instead of shipping
+  the previous version's artifacts under the new tag's name. The collector matches bundle
+  filenames against the version in `Cargo.toml` rather than the tag, which also stops a
+  stale installer left in the target directory from being published.
+
 ## [0.6.1] - 2026-11-16
 
 ### Fixed

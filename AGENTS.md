@@ -310,7 +310,7 @@ useful to anyone changing the internals.
   README.
 - Licence is MIT (`LICENSE`, `Cargo.toml`, `package.json`). Don't relicense
   without an explicit instruction.
-- Version `0.6.1` lives in five places, four of them mechanical:
+- Version `0.7.0` lives in five places, four of them mechanical:
   `src-tauri/Cargo.toml`, `package.json`, `src-tauri/tauri.conf.json`,
   `package-lock.json` (`npm install` rewrites it) and the `app_version` stub in
   `preview/harness.html`; `Cargo.lock` picks it up on the next build. The README

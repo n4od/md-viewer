@@ -84,23 +84,21 @@ jobs:
       matrix:
         include:
           - platform: windows-latest
-            targets: ""
+            args: ""
             slug: windows-x64
             key: windows-x86_64
+          - platform: macos-latest
+            args: "--target aarch64-apple-darwin"
+            slug: macos-arm64
+            key: darwin-aarch64
+          - platform: macos-latest
+            args: "--target x86_64-apple-darwin"
+            slug: macos-x64
+            key: darwin-x86_64
           - platform: ubuntu-22.04
-            targets: ""
+            args: ""
             slug: linux-x64
             key: linux-x86_64
-          # Both macOS architectures in ONE job, on purpose. They share a single
-          # runner label, and as two jobs they compete for the same pool: the loser
-          # sits queued with no runner assigned while the winner holds the only one,
-          # and a job that never gets a runner is eventually cancelled - which skips
-          # `verify` and takes the whole release down with it. One job, two
-          # sequential builds, one runner.
-          - platform: macos-latest
-            targets: "aarch64-apple-darwin x86_64-apple-darwin"
-            slug: macos
-            key: ""
     steps:
       - uses: actions/checkout@v4
 
@@ -141,7 +139,6 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Build the bundles
-        if: matrix.targets == ''
         env:
           # The minisign keypair, and only that. This is not code signing: it is the
           # key the installed app checks a downloaded update against. It is required,
@@ -150,22 +147,7 @@ jobs:
           # update nothing can verify. That coupling is the point.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npx tauri build
-
-      # macOS takes both targets in one runner, one after the other. Cross-compiling
-      # from the Apple Silicon runner is what lets a single host produce both.
-      - name: Build the bundles (macOS, both architectures)
-        if: matrix.targets != ''
-        shell: bash
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          for target in ${{ matrix.targets }}; do
-            echo "=== building ${target} ==="
-            npx tauri build --target "$target"
-          done
+        run: npx tauri build ${{ matrix.args }}
 
       # Tauri writes each bundle under a name carrying the version and one of
       # three spellings for the architecture (`x64` on Windows, `aarch64` in a
@@ -211,14 +193,6 @@ jobs:
               ;;
           esac
 
-          # The Windows runner calls it `python`, the other two only `python3`. Pick
-          # whichever exists rather than guess per platform.
-          PY=$(command -v python3 || command -v python)
-          if [ -z "$PY" ]; then
-            echo "::error::no python on this runner to write the manifest fragment" >&2
-            exit 1
-          fi
-
           # Expand globs in the shell rather than shelling out to `find`, so a
           # pattern that matches nothing cannot become an empty argument.
           #
@@ -253,21 +227,8 @@ jobs:
             exit 1
           }
 
-          # One platform's slice of latest.json, written by the only job that holds
-          # that platform's signature. `verify` merges them into the published file.
-          write_fragment() {
-            "$PY" scripts/updater-fragment.py "${tag}" "$1" "$2" "$3" \
-              > "updater/latest-$1.json"
-          }
-
-          # Reading the signature proves the key was used, and names the missing
-          # secret when it was not, rather than failing later inside a merge.
-          require_signature() {
-            if [ ! -s "$2" ]; then
-              echo "::error::no updater signature for $1. Is TAURI_SIGNING_PRIVATE_KEY set?" >&2
-              exit 1
-            fi
-          }
+          sig=""
+          payload=""
 
           case "${{ matrix.platform }}" in
             windows-latest)
@@ -279,8 +240,8 @@ jobs:
               # there is no .nsis.zip to look for.
               find_one 'the installer signature' \
                 "src-tauri/target/release/bundle/nsis/*_${version}_*.exe.sig"
-              require_signature "$slug" "$FOUND"
-              write_fragment "${{ matrix.key }}" "MD-Viewer-${slug}-setup.exe" "$FOUND"
+              sig="$FOUND"
+              payload="MD-Viewer-${slug}-setup.exe"
 
               # The same binary the installer ships, without the installer.
               find_one 'the portable executable' \
@@ -299,41 +260,31 @@ jobs:
               # The AppImage IS the payload; there is no .AppImage.tar.gz.
               find_one 'the AppImage signature' \
                 "src-tauri/target/release/bundle/appimage/*_${version}_*.AppImage.sig"
-              require_signature "$slug" "$FOUND"
-              write_fragment "${{ matrix.key }}" "MD-Viewer-${slug}.AppImage" "$FOUND"
+              sig="$FOUND"
+              payload="MD-Viewer-${slug}.AppImage"
               ;;
             macos-latest)
-              # Both architectures, one after the other, in the single job that holds
-              # the runner. Each has its own target directory, so each has its own dmg,
-              # its own update payload and its own manifest fragment.
-              for pair in \
-                "aarch64-apple-darwin|macos-arm64|darwin-aarch64" \
-                "x86_64-apple-darwin|macos-x64|darwin-x86_64"
-              do
-                target="${pair%%|*}"
-                rest="${pair#*|}"
-                arch="${rest%%|*}"
-                key="${rest##*|}"
+              target="${{ matrix.args }}"
+              target="${target#--target }"
 
-                find_one "the .dmg for ${arch}" \
-                  "src-tauri/target/${target}/release/bundle/dmg/*_${version}_*.dmg"
-                cp "$FOUND" "release-assets/MD-Viewer-${arch}.dmg"
+              find_one 'the .dmg' \
+                "src-tauri/target/${target}/release/bundle/dmg/*_${version}_*.dmg"
+              cp "$FOUND" "release-assets/MD-Viewer-${slug}.dmg"
 
-                # macOS is the only platform with a payload of its own: an .app cannot
-                # be replaced in place, so Tauri tars it and signs the tarball.
-                #
-                # Both globs match without a version on purpose: the tarball is named
-                # after the product, not the version, and it already sits inside a
-                # per-architecture target directory, so there is exactly one.
-                find_one "the .app update payload for ${arch}" \
-                  "src-tauri/target/${target}/release/bundle/macos/*.app.tar.gz"
-                cp "$FOUND" "release-assets/MD-Viewer-${arch}-updater.tar.gz"
+              # macOS is the only platform with a payload of its own: an .app cannot
+              # be replaced in place, so Tauri tars it and signs the tarball.
+              #
+              # These two match without a version on purpose: the tarball is named
+              # after the product, not the version, and it is already inside a
+              # per-architecture target directory, so there is exactly one of them.
+              find_one 'the .app update payload' \
+                "src-tauri/target/${target}/release/bundle/macos/*.app.tar.gz"
+              cp "$FOUND" "release-assets/MD-Viewer-${slug}-updater.tar.gz"
 
-                find_one "the .app update signature for ${arch}" \
-                  "src-tauri/target/${target}/release/bundle/macos/*.app.tar.gz.sig"
-                require_signature "$arch" "$FOUND"
-                write_fragment "$key" "MD-Viewer-${arch}-updater.tar.gz" "$FOUND"
-              done
+              find_one 'the .app update signature' \
+                "src-tauri/target/${target}/release/bundle/macos/*.app.tar.gz.sig"
+              sig="$FOUND"
+              payload="MD-Viewer-${slug}-updater.tar.gz"
               ;;
             *)
               # Without this, an unrecognised platform falls through the case and
@@ -342,6 +293,50 @@ jobs:
               exit 1
               ;;
           esac
+
+          # Reading the signature proves the key was used, and names the missing secret
+          # when it was not - rather than failing later inside a merge.
+          if [ ! -s "$sig" ]; then
+            echo "::error::no updater signature for ${slug}. Is TAURI_SIGNING_PRIVATE_KEY set?" >&2
+            exit 1
+          fi
+
+          # The Windows runner calls it `python`, the other two only `python3`. Pick
+          # whichever exists rather than guess per platform.
+          PY=$(command -v python3 || command -v python)
+          if [ -z "$PY" ]; then
+            echo "::error::no python on this runner to write the manifest fragment" >&2
+            exit 1
+          fi
+
+          # This platform's slice of latest.json. Written here because this job is the
+          # only one holding the signature; `verify` merges the four.
+          "$PY" - "${tag}" "${{ matrix.key }}" "${payload}" "${sig}" \
+            > "updater/latest-${{ matrix.key }}.json" <<'PY'
+          import json
+          import os
+          import sys
+
+          tag, platform, payload, sig_path = sys.argv[1:5]
+
+          with open(sig_path, encoding="utf-8") as handle:
+              signature = handle.read().strip()
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          json.dump(
+              {
+                  "platforms": {
+                      platform: {
+                          "signature": signature,
+                          # Tag-pinned, not /latest/download/: the manifest is
+                          # regenerated per release, so its URLs can be immutable.
+                          "url": f"https://github.com/{repo}/releases/download/{tag}/{payload}",
+                      }
+                  }
+              },
+              sys.stdout,
+          )
+          PY
 
           ls -l release-assets updater
 

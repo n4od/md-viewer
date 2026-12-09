@@ -1,0 +1,325 @@
+name: Release
+
+# Runs only on a version tag, and only produces a *draft*: nothing is published
+# until a human reads the notes and checks the artifacts. A desktop release that
+# ships itself is a release nobody reviewed.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build (workflow_dispatch cannot use github.ref_name reliably)"
+        required: true
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+# Creating the draft, uploading assets to it, and reading it back in `verify`
+# all need write access to release contents. The default token is read-only.
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # The draft is created once, here, so that four build jobs can upload into the
+  # same release.
+  prepare:
+    name: Prepare the draft
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.name }}
+    steps:
+      - name: Resolve the tag
+        id: tag
+        shell: bash
+        run: echo "name=${{ github.event.inputs.tag || github.ref_name }}" >> "$GITHUB_OUTPUT"
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          tag="${{ steps.tag.outputs.name }}"
+
+          # --repo is explicit because this job does not check out, so there is
+          # no git remote for `gh` to infer one from.
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "a release for ${tag} already exists; leaving it alone"
+          else
+            gh release create "$tag" \
+              --repo "$GITHUB_REPOSITORY" \
+              --draft \
+              --title "MD Viewer ${tag}" \
+              --notes "Draft. The artifacts are still being built; the release notes are written when it is published."
+          fi
+
+  build:
+    # Named by slug, not by runner label: the two macOS jobs share a runner, and
+    # two identically-titled jobs in the UI is how the wrong one gets re-run.
+    name: Build (${{ matrix.slug }})
+    needs: prepare
+    runs-on: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: ""
+            slug: windows-x64
+          - platform: macos-latest
+            args: "--target aarch64-apple-darwin"
+            slug: macos-arm64
+          - platform: macos-latest
+            args: "--target x86_64-apple-darwin"
+            slug: macos-x64
+          - platform: ubuntu-22.04
+            args: ""
+            slug: linux-x64
+    steps:
+      - uses: actions/checkout@v4
+
+      # Keep this list in step with https://v2.tauri.app/start/prerequisites/.
+      # `patchelf` and `file` are bundling tools rather than build ones - the CI
+      # job does not need them because it never produces a package.
+      - name: Install Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            patchelf file
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          # The Intel macOS build is a cross-build from an Apple Silicon runner,
+          # so that target has to be installed alongside the host's own.
+          targets: ${{ startsWith(matrix.platform, 'macos') && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: release-${{ matrix.slug }}
+
+      - run: npm ci
+
+      # The tests already ran in CI on the way to main; this is the last chance to
+      # catch a tag cut from a broken commit - and the first time the crate is
+      # tested on macOS at all, which is why it is worth the minutes here.
+      - name: Verify the tag passes
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build the bundles
+        run: npx tauri build ${{ matrix.args }}
+
+      # Tauri writes each bundle under a name carrying the version and one of
+      # three spellings for the architecture (`x64` on Windows, `aarch64` in a
+      # Rust target triple, `amd64` in a Debian package). The release names are
+      # ours, and they deliberately carry no version: /releases/latest/download/
+      # <name> only resolves while the name is unchanged from release to release,
+      # and that is what the README's download links depend on.
+      #
+      # The app is a single self-contained exe on Windows, so the plain binary is
+      # also shipped: an install-free path that needs no admin rights.
+      - name: Collect the release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+
+          slug="${{ matrix.slug }}"
+          FOUND=""
+
+          # Bundles are named after the version Tauri read from Cargo.toml, so
+          # matching on it does two jobs at once: it cannot pick up a stale
+          # installer left in the target directory by an earlier build (that
+          # directory accumulates them — this repo has one per release back to
+          # 0.1.0 locally, and a restored cache can bring them along), and it fails
+          # the release when a tag was cut without bumping the version, which is
+          # otherwise a release whose artifacts disagree with its own tag.
+          version="${{ needs.prepare.outputs.tag }}"
+          version="${version#v}"
+
+          # Expand globs in the shell rather than shelling out to `find`, so a
+          # pattern that matches nothing cannot become an empty argument.
+          #
+          # `nullglob` only. NOT `globstar`: the macOS runner's /bin/bash is 3.2,
+          # where `shopt -s globstar` is an *error*, and under `set -e` that kills
+          # the step before it looks at a single file.
+          shopt -s nullglob
+
+          find_one() {
+            local label="$1"
+            shift
+            local pattern match
+
+            for pattern in "$@"; do
+              for match in $pattern; do
+                FOUND="$match"
+                return 0
+              done
+            done
+
+            {
+              echo "::error::could not find ${label}"
+              echo "--- patterns tried ---"
+              for pattern in "$@"; do echo "  ${pattern}"; done
+              echo "--- bundle directories ---"
+              for dir in src-tauri/target/*/release/bundle src-tauri/target/release/bundle; do
+                [ -d "$dir" ] || continue
+                echo "  ${dir}"
+                find "$dir" -maxdepth 2 -print | sort | sed 's|^|    |'
+              done
+            } >&2
+            exit 1
+          }
+
+          case "${{ matrix.platform }}" in
+            windows-latest)
+              find_one 'the NSIS installer' \
+                "src-tauri/target/release/bundle/nsis/*_${version}_*.exe"
+              cp "$FOUND" "release-assets/MD-Viewer-${slug}-setup.exe"
+
+              # The same binary the installer ships, without the installer.
+              find_one 'the portable executable' \
+                'src-tauri/target/release/mdviewer.exe'
+              cp "$FOUND" "release-assets/MD-Viewer-${slug}-portable.exe"
+              ;;
+            ubuntu-22.04)
+              find_one 'the .deb' \
+                "src-tauri/target/release/bundle/deb/*_${version}_*.deb"
+              cp "$FOUND" "release-assets/MD-Viewer-${slug}.deb"
+
+              find_one 'the AppImage' \
+                "src-tauri/target/release/bundle/appimage/*_${version}_*.AppImage"
+              cp "$FOUND" "release-assets/MD-Viewer-${slug}.AppImage"
+              ;;
+            macos-latest)
+              target="${{ matrix.args }}"
+              target="${target#--target }"
+
+              find_one 'the .dmg' \
+                "src-tauri/target/${target}/release/bundle/dmg/*_${version}_*.dmg"
+              cp "$FOUND" "release-assets/MD-Viewer-${slug}.dmg"
+              ;;
+            *)
+              # Without this, an unrecognised platform falls through the case and
+              # reports success having collected nothing.
+              echo "::error::no collect branch for matrix platform '${{ matrix.platform }}'" >&2
+              exit 1
+              ;;
+          esac
+
+          ls -l release-assets
+
+      - name: Upload the release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" release-assets/* --clobber
+
+  verify:
+    name: Verify the draft
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The README links to /releases/latest/download/<name>, which only works
+      # while every release carries those exact names. A renamed artifact is a
+      # silent 404 for anyone clicking Download, so the names are cross-checked
+      # against the README here rather than discovered by a user.
+      - name: Check the README links to these exact files
+        shell: bash
+        run: |
+          missing=0
+          for name in \
+            MD-Viewer-windows-x64-setup.exe \
+            MD-Viewer-windows-x64-portable.exe \
+            MD-Viewer-macos-arm64.dmg \
+            MD-Viewer-macos-x64.dmg \
+            MD-Viewer-linux-x64.deb \
+            MD-Viewer-linux-x64.AppImage
+          do
+            if ! grep -q "releases/latest/download/${name}" README.md; then
+              echo "::error::README has no latest/download link for ${name}"
+              missing=1
+            fi
+          done
+
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+
+          echo "The README links to all six files."
+
+      - name: Check the draft is exactly the expected set
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          tag="${{ needs.prepare.outputs.tag }}"
+
+          # Let the draft settle before asking for it.
+          sleep 20
+
+          # One artifact per platform and format. The list is closed on purpose:
+          # an asset nobody asked for means the pipeline changed underneath us.
+          # A missing one fails here rather than reaching a user.
+          expected=(
+            "MD-Viewer-windows-x64-setup.exe"
+            "MD-Viewer-windows-x64-portable.exe"
+            "MD-Viewer-macos-arm64.dmg"
+            "MD-Viewer-macos-x64.dmg"
+            "MD-Viewer-linux-x64.deb"
+            "MD-Viewer-linux-x64.AppImage"
+          )
+
+          printf '%s\n' "${expected[@]}" | sort > /tmp/expected.txt
+          # The checksum manifest is uploaded by the step below, so a re-run of
+          # this job must not count it as an unexpected asset.
+          gh release view "$tag" --json assets --jq '.assets[].name' \
+            | grep -v '^SHA256SUMS.txt$' | sort > /tmp/actual.txt
+
+          echo "--- expected ---"
+          cat /tmp/expected.txt
+          echo "--- actual ---"
+          cat /tmp/actual.txt
+
+          if ! diff -u /tmp/expected.txt /tmp/actual.txt; then
+            echo "::error::the draft is not exactly the expected artifact set"
+            exit 1
+          fi
+
+          echo "All six artifacts are present, and nothing else."
+
+      - name: Publish SHA-256 checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          tag="${{ needs.prepare.outputs.tag }}"
+          set -euo pipefail
+
+          mkdir -p dist
+          # Hash what actually arrived, not what the build produced: downloading
+          # it again is the only way to prove the upload survived, and these
+          # bundles are unsigned, so a checksum is the only integrity signal a
+          # user has.
+          gh release download "$tag" --dir dist --pattern 'MD-Viewer-*'
+
+          cd dist
+          sha256sum MD-Viewer-* > SHA256SUMS.txt
+          echo "--- SHA256SUMS.txt ---"
+          cat SHA256SUMS.txt
+
+          gh release upload "$tag" SHA256SUMS.txt --clobber

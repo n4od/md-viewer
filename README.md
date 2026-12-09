@@ -6,7 +6,7 @@
 [![Latest release](https://img.shields.io/github/v/release/n4od/md-viewer?sort=semver&color=0a5a50&label=release)](https://github.com/n4od/md-viewer/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/n4od/md-viewer/total?color=0a5a50)](https://github.com/n4od/md-viewer/releases)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-0a5a50)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)](#requirements)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6)](#requirements)
 
 **A small, fast desktop reader for Markdown files.** Double-click a `.md` file in
 Windows Explorer and it opens, rendered — no browser, no editor chrome, no white
@@ -14,16 +14,29 @@ flash before the text appears.
 
 ## Install
 
-**[Download the latest release](https://github.com/n4od/md-viewer/releases/latest)**
+Every asset name is **version-less** and identical in each release, so these links keep
+resolving as new versions ship — they always point at the newest one. Each release also
+publishes `SHA256SUMS.txt`.
 
-| | File | What it does |
+| Platform | Installer | Portable |
 | :-- | :-- | :-- |
-| **Installer** (recommended) | `MD.Viewer_<version>_x64-setup.exe` | Installs per user, registers the `.md` handler (and offers `.txt`), and pulls in the WebView2 runtime if the machine lacks it. |
-| **Portable** | `MD.Viewer_<version>_x64-portable.exe` | The same build as a single file. Run it from anywhere; nothing to install. Use *Set as default* in Settings, or `--register-default`, when you want it to claim the file types. |
+| **Windows 10/11** (x64) | [`.exe` (NSIS)](https://github.com/n4od/md-viewer/releases/latest/download/MD-Viewer-windows-x64-setup.exe) | [`.exe`](https://github.com/n4od/md-viewer/releases/latest/download/MD-Viewer-windows-x64-portable.exe) |
+| **macOS** (Apple Silicon) | [`.dmg`](https://github.com/n4od/md-viewer/releases/latest/download/MD-Viewer-macos-arm64.dmg) | — |
+| **macOS** (Intel) | [`.dmg`](https://github.com/n4od/md-viewer/releases/latest/download/MD-Viewer-macos-x64.dmg) | — |
+| **Linux** (x64) | [`.deb`](https://github.com/n4od/md-viewer/releases/latest/download/MD-Viewer-linux-x64.deb) | [`.AppImage`](https://github.com/n4od/md-viewer/releases/latest/download/MD-Viewer-linux-x64.AppImage) |
 
-Both are built from the tagged source, and each release ships a
-`SHA256SUMS-<version>.txt`. The binaries are **not code-signed yet**, so Windows
-SmartScreen may warn on the first run.
+On Windows the installer registers the `.md` handler (and offers `.txt`) and pulls in the
+WebView2 runtime when the machine lacks it. The portable `.exe` is the same build as a
+single file: run it from anywhere, and use *Set as default* in Settings, or
+`--register-default`, when you want it to claim the file types.
+
+**The file-association work is Windows-only.** On macOS and Linux the app is a plain
+viewer — the *Set as default* controls are hidden there, because claiming a file type is
+a per-user registry or launcher task that no cross-platform build can do for you.
+
+The binaries are **not code-signed**, so Windows SmartScreen may warn on first run
+(*More info → Run anyway*) and macOS Gatekeeper needs a right-click → **Open** the first
+time.
 
 For scripted or headless setups, `mdviewer.exe --register-default` writes the per-user
 association and exits with 0 or 1, with no UI. Maintenance scripts live in
@@ -81,10 +94,14 @@ last, and a middle-click closes the tab under the pointer.
 
 ## Requirements
 
-- **Windows 10 or Windows 11**, x64.
+- **Windows 10 or Windows 11**, x64 — the packaged target, and the only platform where
+  the file association exists.
 - **WebView2 runtime** — preinstalled on Windows 11 and most Windows 10 machines; the
   installer fetches it when it is missing. A portable copy cannot install it, so a
   clean image without the runtime needs the installer first.
+- **macOS** (10.15+, Intel or Apple Silicon) and **Linux** (x64, WebKitGTK) builds are
+  published too. Both use the system webview rather than WebView2, and neither can
+  register itself as a `.md` handler.
 - Nothing else: no .NET, no Node, no browser.
 
 ## Deliberate limitations
@@ -131,7 +148,9 @@ cargo test --manifest-path src-tauri/Cargo.toml     # 33 tests, 1 opt-in registr
 cargo run --manifest-path src-tauri/Cargo.toml -- samples/sample.md
 ```
 
-**Windows app and installer** — needs Windows, WebView2 and the Tauri CLI:
+**Windows app and installer** — needs Windows, WebView2 and the Tauri CLI. The macOS
+and Linux bundles are built by the release workflow rather than locally, so this is the
+only packaging path a developer runs by hand:
 
 ```powershell
 npm install

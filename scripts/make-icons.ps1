@@ -212,6 +212,55 @@ Save-Png -Bitmap $master -Path (Join-Path $OutDir '128x128.png') -Size 128
 Save-Png -Bitmap $master -Path (Join-Path $OutDir '128x128@2x.png') -Size 256
 Save-Png -Bitmap $master -Path (Join-Path $OutDir 'icon-512.png') -Size 512
 
+function ConvertTo-BytesBE {
+    param([int]$Value)
+    # ICNS stores its lengths big-endian, unlike the little-endian ICO above.
+    return [byte[]]@(
+        [byte](($Value -shr 24) -band 0xFF), [byte](($Value -shr 16) -band 0xFF),
+        [byte](($Value -shr 8) -band 0xFF),  [byte]($Value -band 0xFF)
+    )
+}
+
+function Save-Icns {
+    param([System.Drawing.Bitmap]$Bitmap, [string]$Path)
+
+    # The macOS bundle icon. A 4-byte magic and a big-endian total length, then a
+    # sequence of entries: 4-byte type, big-endian length (including its own
+    # header) and PNG data. "ic07"-"ic14" are the modern PNG-compressed types;
+    # Finder picks the size it needs and downsamples the rest, so the 1024 entry
+    # is what a Retina Dock actually draws.
+    $entries = @(
+        @{ Type = 'ic07'; Size = 128 },
+        @{ Type = 'ic08'; Size = 256 },
+        @{ Type = 'ic09'; Size = 512 },
+        @{ Type = 'ic10'; Size = 1024 },
+        @{ Type = 'ic11'; Size = 32 },
+        @{ Type = 'ic12'; Size = 64 },
+        @{ Type = 'ic13'; Size = 256 },
+        @{ Type = 'ic14'; Size = 512 }
+    )
+
+    $body = New-Object System.IO.MemoryStream
+    foreach ($entry in $entries) {
+        $png = [byte[]](New-PngBytes -Bitmap $Bitmap -Size $entry.Size)
+        $type = [System.Text.Encoding]::ASCII.GetBytes($entry.Type)
+        $length = ConvertTo-BytesBE ($png.Length + 8)
+        $body.Write($type, 0, 4)
+        $body.Write($length, 0, 4)
+        $body.Write($png, 0, $png.Length)
+    }
+    $bytes = $body.ToArray()
+    $body.Dispose()
+
+    $file = [System.IO.File]::Create($Path)
+    $magic = [System.Text.Encoding]::ASCII.GetBytes('icns')
+    $file.Write($magic, 0, 4)
+    $file.Write((ConvertTo-BytesBE ($bytes.Length + 8)), 0, 4)
+    $file.Write($bytes, 0, $bytes.Length)
+    $file.Dispose()
+    Write-Host ((Split-Path -Leaf $Path) + " bytes: " + (Get-Item $Path).Length)
+}
+
 function Save-Ico {
     param([System.Drawing.Bitmap]$Bitmap, [string]$Path)
 
@@ -256,6 +305,11 @@ function Save-Ico {
 }
 
 Save-Ico -Bitmap $master -Path (Join-Path $OutDir 'icon.ico')
+
+# macOS needs a real .icns to bundle at all; there is no PNG fallback. Generated
+# here so the artwork stays in one place rather than being produced by a second
+# tool and drifting from the .ico.
+Save-Icns -Bitmap $master -Path (Join-Path $OutDir 'icon.icns')
 
 # The file-type icon, which is what Explorer draws for a .md document. It ships
 # inside the binary so registration can write it out; see `FILE_ICON` in main.rs.

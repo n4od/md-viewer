@@ -5,6 +5,11 @@ the file association and verifying the result. Frontend work, documentation and 
 Rust tests need none of it — see [CONTRIBUTING.md](../CONTRIBUTING.md) for the smaller
 setups, including Linux.
 
+macOS and Linux bundles are not built on a developer machine at all; the
+[release workflow](../.github/workflows/release.yml) produces them, and macOS in
+particular has never been built locally. What follows is still the only path that
+covers the association, which is Windows-only.
+
 PowerShell commands below are written to be run from the repository root. If your
 machine's execution policy blocks local scripts, prefix them with
 `powershell -ExecutionPolicy Bypass -File` once rather than in every command.
@@ -277,6 +282,53 @@ Two notes for whoever adds a check:
   fails after 20 seconds of idle time and names the stage in `data-stage`; CI prints
   that instead of a bare "running". Virtual time only advances while the page is idle,
   so the watchdog never fires just because the checks are slow.
+
+## Releasing
+
+A release is a tag. Pushing `vX.Y.Z` runs
+[`.github/workflows/release.yml`](../.github/workflows/release.yml), which can also be
+started by hand from the Actions tab with an existing tag as its input.
+
+```powershell
+# 1. bump the version in all five places (AGENTS.md lists them), then
+git tag -a v0.7.0 -m "MD Viewer 0.7.0"
+git push origin v0.7.0
+```
+
+The workflow has three stages:
+
+| Stage | What happens |
+| :-- | :-- |
+| `prepare` | Creates a **draft** release for the tag. Nothing is published at any point in this workflow — a human publishes it. |
+| `build` | Four jobs in parallel: `windows-x64`, `macos-arm64`, `macos-x64` (cross-built from the Apple Silicon runner) and `linux-x64`. Each runs `cargo test` for the tag, builds its bundles, renames them to the release names and uploads them. |
+| `verify` | Fails unless the draft contains *exactly* the six expected assets, checks that the README links to every one of them, then downloads them again and publishes `SHA256SUMS.txt`. |
+
+The asset names carry **no version**, because the README's download links are
+`/releases/latest/download/<name>` and those only keep resolving while the name is
+unchanged from release to release:
+
+| Asset | Built from |
+| :-- | :-- |
+| `MD-Viewer-windows-x64-setup.exe` | NSIS installer, with the association and the WebView2 bootstrap |
+| `MD-Viewer-windows-x64-portable.exe` | the same release binary, uninstalled |
+| `MD-Viewer-macos-arm64.dmg` / `MD-Viewer-macos-x64.dmg` | the `.app`, wrapped |
+| `MD-Viewer-linux-x64.deb` / `MD-Viewer-linux-x64.AppImage` | Debian package and AppImage |
+
+Three things worth knowing before cutting a tag:
+
+- **The builds are unsigned.** There is no Authenticode certificate and no Apple
+  Developer account behind them, so Windows SmartScreen warns on first run and macOS
+  Gatekeeper needs right-click → **Open**. `verify` publishes checksums because a
+  checksum is the only integrity signal an unsigned release has.
+- **There is no updater**, so nothing here writes a `latest.json` and no signing key is
+  required. Adding one is a feature change, not a workflow change — see the note in
+  `AGENTS.md`.
+- **The file association is Windows-only.** The macOS and Linux bundles are the same
+  viewer without the registry work; the *Set as default* controls hide themselves when
+  `default_status` reports `supported: false`.
+
+If the macOS jobs fail, they are the ones to look at first: nothing in this repository
+builds or tests for macOS locally, so a release is often their first real exercise.
 
 ## Troubleshooting
 

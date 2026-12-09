@@ -15,9 +15,12 @@ useful to anyone changing the internals.
   keeps that honest.
 - **Read-only.** The app renders Markdown and never writes the document. Anything that
   needs an editor belongs in another application.
-- **Windows is the packaged target.** The Rust code is `cfg`-gated for other platforms
-  and CI proves it compiles on Linux, but the installer, the registry association and
-  WebView2 are Windows-only concerns.
+- **Windows is the primary target; releases are built for all three platforms.** The
+  Rust code is `cfg`-gated for other platforms and CI proves it compiles on Linux; the
+  release workflow additionally produces macOS and Linux bundles. The installer, the
+  registry association and WebView2 remain Windows-only concerns, and the macOS/Linux
+  bundles are the same viewer with no way to claim a file type — that is why the
+  association prose stays Windows-scoped even though the download table does not.
 
 ## Commands (from repo root unless noted)
 
@@ -56,6 +59,18 @@ useful to anyone changing the internals.
   lint/format/typecheck config — don't invent `npm run lint`; `cargo check` + both
   test suites are the gate. The size budget is the guard behind "three static files,
   no framework": if a change needs more room, raise it in the same commit and say why.
+- `.github/workflows/release.yml` is the other workflow: a tag (`v*`) creates a **draft**
+  release, four jobs build `windows-x64`, `macos-arm64`, `macos-x64` and `linux-x64`, and
+  a `verify` job fails unless the draft holds *exactly* the six expected assets — the
+  names are version-less because the README links to
+  `/releases/latest/download/<name>`, and the same job checks the README still carries
+  every link, so renaming an artifact without editing the README fails the release rather
+  than 404ing a download. It publishes `SHA256SUMS.txt` and nothing else; there is no
+  updater and no signing. **macOS and Linux are never built locally**, so a release run
+  is usually their first real exercise: `cargo test` runs on each platform there, and a
+  macOS bundling failure is the likeliest surprise. `bundle.targets` lists every
+  platform's bundle in one config and the bundler builds only the ones that apply, so
+  adding a target needs no CI change.
 - HTML/CSS/JS are embedded at compile time (`frontendDist: ../src`), so plain
   `cargo run` shows stale assets after frontend edits. Use the preview harness,
   or `npx tauri dev` (serves `src/` from disk) when the CLI is installed.

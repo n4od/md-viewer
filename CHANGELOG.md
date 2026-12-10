@@ -8,6 +8,23 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Changes land under `[Unreleased]` first, in whichever of *Added*, *Changed*,
 *Fixed* or *Removed* fits; cutting a release renames that section to the version.
 
+## [0.8.5] - 2026-12-10
+
+### Fixed
+
+- **`H~2~O` and `E = mc^2^` render as subscript and superscript.** The changelog has
+  claimed this since 0.1.0, and both extensions *were* switched on in the parser — but
+  pulldown-cmark applies the **emphasis flanking rules** to `~` and `^`, so a delimiter
+  only fired at a word boundary. `~sub~` on its own worked; every case anyone actually
+  writes came out literal, because the opening delimiter follows a letter.
+- The fix is a scan over the source that applies the rule this syntax was borrowed from:
+  the pair only has to hug text with no space on either side. It is a scanner rather than
+  a regex because code and escapes have to be left alone — `H~2~O` inside a fence, inside
+  a `` `code span` ``, or behind a backslash still comes out exactly as typed, as do
+  `~~strikethrough~~`, a home directory like `~/notes`, tildes with spaces around them,
+  HTML attributes and link destinations. Four tests hold those cases, not just the happy
+  path.
+
 ## [0.8.4] - 2026-12-09
 
 ### Changed

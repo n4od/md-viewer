@@ -27,7 +27,7 @@ useful to anyone changing the internals.
 | Purpose | Command |
 | :-- | :-- |
 | Fast compile gate | `cargo check --manifest-path src-tauri/Cargo.toml` |
-| All tests | `cargo test --manifest-path src-tauri/Cargo.toml` (34 pass, 1 ignored) |
+| All tests | `cargo test --manifest-path src-tauri/Cargo.toml` (39 pass, 1 ignored) |
 | Front-end tests | `node scripts/dev-server.js` → <http://localhost:8123/preview/tests.html> (104 checks, `RESULT: PASS`) |
 | One test | `cargo test --manifest-path src-tauri/Cargo.toml open_command -- --nocapture` |
 | UI iteration | `node scripts/dev-server.js` → <http://localhost:8123/preview/harness.html> |
@@ -343,7 +343,7 @@ useful to anyone changing the internals.
   README.
 - Licence is MIT (`LICENSE`, `Cargo.toml`, `package.json`). Don't relicense
   without an explicit instruction.
-- Version `0.8.4` lives in five places, four of them mechanical:
+- Version `0.8.5` lives in five places, four of them mechanical:
   `src-tauri/Cargo.toml`, `package.json`, `src-tauri/tauri.conf.json`,
   `package-lock.json` (`npm install` rewrites it) and the `app_version` stub in
   `preview/harness.html`; `Cargo.lock` picks it up on the next build. The README

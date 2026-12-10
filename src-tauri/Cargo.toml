@@ -1,6 +1,6 @@
 [package]
 name = "mdviewer"
-version = "0.8.4"
+version = "0.8.5"
 description = "A fast, minimal Markdown viewer for Windows"
 authors = ["N4OD"]
 edition = "2021"

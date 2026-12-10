@@ -387,8 +387,183 @@ fn sanitize(dirty: &str) -> String {
 /// Render, then give each local image its real pixel dimensions so the browser
 /// reserves the right box before the file loads (no layout shift). `dir` is the
 /// document's folder, used to resolve relative image paths.
+/// Rewrites `~x~` and `^x^` into `<sub>`/`<sup>` before parsing.
+///
+/// Both extensions are enabled on the parser, but pulldown-cmark applies the *emphasis*
+/// flanking rules to their delimiters, so they only fire at a word boundary: `~sub~` on
+/// its own becomes a subscript, while `H~2~O` and `E = mc^2^` — the cases people
+/// actually write — come out literal, because the opening delimiter follows a letter.
+/// The rule used here is the one this syntax came from: the pair only has to hug text
+/// with no space on either side.
+///
+/// It runs on the *source* rather than on the rendered HTML, because code and escapes
+/// have to be left alone and only the source still knows about them. So it is a scanner
+/// rather than a regex: `~2~` inside a fence, inside a span, or behind a backslash must
+/// come through exactly as written.
+fn expand_sub_superscript(source: &str) -> String {
+    /// The longest body a pair may wrap. Longer runs are prose, not notation, and the
+    /// limit keeps the scan bounded on a one-line paragraph.
+    const MAX_BODY: usize = 24;
+
+    if !source.contains('~') && !source.contains('^') {
+        return source.to_string();
+    }
+
+    fn run_of(chars: &[char], from: usize, c: char) -> usize {
+        chars[from..].iter().take_while(|ch| **ch == c).count()
+    }
+
+    /// The index just past the closing delimiter of a pair starting at `start`, or
+    /// `None` if this is not one.
+    fn pair_end(chars: &[char], start: usize, c: char) -> Option<usize> {
+        // Escaped, or part of a longer run: `\~`, `~~`.
+        if start > 0 && chars[start - 1] == '\\' {
+            return None;
+        }
+        if run_of(chars, start, c) != 1 {
+            return None;
+        }
+        // Something like a URL path or an attribute value, not prose. `H~2~O` is
+        // preceded by a letter; `/~2~` is not.
+        if start > 0 && "/.:=&?#@".contains(chars[start - 1]) {
+            return None;
+        }
+
+        let mut j = start + 1;
+        while j < chars.len() {
+            let ch = chars[j];
+            if ch == '\n' {
+                return None;
+            }
+            // No whitespace anywhere inside: that is what leaves `a ~ b ~ c` and
+            // `~/notes and ~/bin` alone.
+            if ch.is_whitespace() {
+                return None;
+            }
+            if ch == c {
+                if j - start == 1 || run_of(chars, j, c) != 1 {
+                    return None;
+                }
+                return Some(j + 1);
+            }
+            // Letters and digits, plus the few marks that show up in real notation
+            // (`^n+1^`, `~_x~`). Anything else is more likely a path than a subscript.
+            if !(ch.is_alphanumeric() || matches!(ch, '+' | '-' | '_' | '\'')) {
+                return None;
+            }
+            if j - start > MAX_BODY {
+                return None;
+            }
+            j += 1;
+        }
+        None
+    }
+
+    let chars: Vec<char> = source.chars().collect();
+    let mut out = String::with_capacity(source.len() + 32);
+    let mut i = 0;
+    // Inside a fenced block: the fence character and its run length.
+    let mut fence: Option<(char, usize)> = None;
+    // Inside an inline code span: the length of the opening backtick run, else 0.
+    let mut ticks = 0;
+    // Inside a raw HTML tag, so attributes are not rewritten.
+    let mut in_tag = false;
+    let mut at_line_start = true;
+    let mut indent = 0;
+
+    while i < chars.len() {
+        let c = chars[i];
+
+        // Fenced code opens or closes with three or more of the same character at the
+        // start of a line, up to three spaces in, the way CommonMark counts it.
+        if at_line_start && ticks == 0 && !in_tag {
+            if let Some((fence_char, fence_len)) = fence {
+                if c == fence_char && run_of(&chars, i, fence_char) >= fence_len {
+                    let len = run_of(&chars, i, fence_char);
+                    out.extend(chars[i..i + len].iter());
+                    i += len;
+                    fence = None;
+                    at_line_start = false;
+                    continue;
+                }
+            } else if (c == '`' || c == '~') && run_of(&chars, i, c) >= 3 {
+                let len = run_of(&chars, i, c);
+                out.extend(chars[i..i + len].iter());
+                i += len;
+                fence = Some((c, len));
+                at_line_start = false;
+                continue;
+            }
+        }
+
+        if !in_tag && c == '<' {
+            in_tag = true;
+            out.push(c);
+            i += 1;
+            at_line_start = false;
+            indent = 0;
+            continue;
+        }
+        if in_tag {
+            if c == '>' {
+                in_tag = false;
+            }
+            out.push(c);
+            i += 1;
+            if c == '\n' {
+                at_line_start = true;
+                indent = 0;
+            }
+            continue;
+        }
+
+        if fence.is_none() && c == '`' {
+            let len = run_of(&chars, i, '`');
+            if ticks == 0 {
+                ticks = len;
+            } else if len == ticks {
+                ticks = 0;
+            }
+            out.extend(chars[i..i + len].iter());
+            i += len;
+            at_line_start = false;
+            indent = 0;
+            continue;
+        }
+
+        if fence.is_none() && ticks == 0 && (c == '~' || c == '^') {
+            if let Some(end) = pair_end(&chars, i, c) {
+                out.push_str(if c == '~' { "<sub>" } else { "<sup>" });
+                out.extend(chars[i + 1..end - 1].iter());
+                out.push_str(if c == '~' { "</sub>" } else { "</sup>" });
+                i = end;
+                at_line_start = false;
+                indent = 0;
+                continue;
+            }
+        }
+
+        out.push(c);
+        i += 1;
+        if c == '\n' {
+            at_line_start = true;
+            indent = 0;
+        } else if at_line_start {
+            if c == ' ' && indent < 3 {
+                indent += 1;
+            } else {
+                at_line_start = false;
+                indent = 0;
+            }
+        }
+    }
+
+    out
+}
+
 fn render_markdown_in(source: &str, dir: Option<&Path>) -> String {
-    let parser = Parser::new_ext(source, markdown_options());
+    let source = expand_sub_superscript(source);
+    let parser = Parser::new_ext(&source, markdown_options());
     let mut rendered = String::with_capacity(source.len() + source.len() / 2 + 64);
     html::push_html(&mut rendered, parser);
     let sized = add_image_dimensions(rendered, dir);
@@ -2807,6 +2982,59 @@ mod tests {
             !check_is_due(Some(now + hour), now),
             "a stamp in the future is not due"
         );
+    }
+
+    #[test]
+    fn subscript_survives_being_adjacent_to_letters() {
+        // The case the parser's own flanking rules reject, and the one people write.
+        let html = render_markdown_in("H~2~O and CO~2~", None);
+        assert!(html.contains("H<sub>2</sub>O"), "{html}");
+        assert!(html.contains("CO<sub>2</sub>"), "{html}");
+    }
+
+    #[test]
+    fn superscript_survives_being_adjacent_to_letters() {
+        let html = render_markdown_in("E = mc^2^ and x^2^", None);
+        assert!(html.contains("mc<sup>2</sup>"), "{html}");
+        assert!(html.contains("x<sup>2</sup>"), "{html}");
+    }
+
+    #[test]
+    fn sub_superscript_leaves_code_strikethrough_and_escapes_alone() {
+        // The double tilde is strikethrough and has to stay that way.
+        assert!(render_markdown_in("~~struck~~", None).contains("<del>struck</del>"));
+
+        // Inside an inline span.
+        assert!(render_markdown_in("`H~2~O`", None).contains("<code>H~2~O</code>"));
+
+        // Inside a fence.
+        let fenced = render_markdown_in("```\nH~2~O and x^2^\n```", None);
+        assert!(fenced.contains("H~2~O"), "{fenced}");
+        assert!(!fenced.contains("<sub>"), "{fenced}");
+
+        // A backslash is the author saying "leave this alone".
+        assert!(!render_markdown_in(r"H\~2\~O", None).contains("<sub>"));
+
+        // A home directory, with no closing delimiter on the line.
+        assert!(!render_markdown_in("see ~/notes/readme.md", None).contains("<sub>"));
+
+        // Whitespace inside the pair means it is not notation.
+        assert!(!render_markdown_in("a ~ b ~ c", None).contains("<sub>"));
+
+        // A bare tilde in prose, with nothing to close it.
+        assert!(!render_markdown_in("about 5 ~ 10 minutes", None).contains("<sub>"));
+    }
+
+    #[test]
+    fn sub_superscript_leaves_markup_alone() {
+        // A raw HTML attribute is not prose.
+        let html = render_markdown_in(r#"<img src="a~1~b.png" alt="x^2^">"#, None);
+        assert!(!html.contains("<sub>"), "{html}");
+        assert!(!html.contains("<sup>"), "{html}");
+
+        // Nor is a link destination.
+        let link = render_markdown_in("[x](https://example.com/~a~/b)", None);
+        assert!(!link.contains("<sub>"), "{link}");
     }
 
     #[test]

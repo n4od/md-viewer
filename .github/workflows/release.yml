@@ -52,12 +52,21 @@ jobs:
           # every release so far has used. A missing one is not fatal - the draft
           # is created with a placeholder that says so - but it is the one part a
           # human would otherwise have to paste in by hand at publish time.
-          notes="release_notes_for_github/release_note_${tag}.md"
+          # One note per release, kept beside the rest of the documentation. The old
+          # top-level folder is still read, so a note an external tool generated into
+          # `release_notes_for_github/` is used rather than silently replaced by a
+          # placeholder - it warns, so the stale path gets noticed.
+          notes="docs/release_notes/release_note_${tag}.md"
+          if [ ! -f "$notes" ] && [ -f "release_notes_for_github/release_note_${tag}.md" ]; then
+            notes="release_notes_for_github/release_note_${tag}.md"
+            echo "::warning::release notes live in docs/release_notes/ now; fell back to ${notes}"
+          fi
+
           if [ -f "$notes" ]; then
             echo "using ${notes} as the release body"
             body_args=(--notes-file "$notes")
           else
-            echo "::warning::no ${notes}; the draft gets a placeholder body"
+            echo "::warning::no docs/release_notes/release_note_${tag}.md; the draft gets a placeholder body"
             body_args=(--notes "Draft. The artifacts are still being built; the release notes are written when it is published.")
           fi
 

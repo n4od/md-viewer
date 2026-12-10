@@ -328,7 +328,11 @@ useful to anyone changing the internals.
 - `README.md` is the front door: what the app is, a hero banner, install and the
   keyboard. The depth lives in `docs/` — `architecture.md` (layout, Rust render path,
   IPC, frontend), `file-association.md`, `build-and-package.md` (builds, installer,
-  registration, the verification checklist) and `performance.md`. Images are committed
+  registration, releasing), `performance.md`, and `limitations.md` (the missing things,
+  and why each is missing). Release notes live in `docs/release_notes/release_note_<tag>.md`,
+  one per release: the workflow uses the tag's note as the draft's body, and falls back to
+  a top-level `release_notes_for_github/` **with a warning**, because the external notes
+  tool still writes there. Images are committed
   under `docs/images/`: `banner-studio.svg` + `.png` is the README hero,
   `banner-settings.svg` + `.png` is the settings dialog and `banner-themes.svg` + `.png`
   shows both themes; `social-preview.svg` + `.png` is the repository card, which is

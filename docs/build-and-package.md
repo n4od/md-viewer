@@ -102,7 +102,7 @@ npx tauri build
 `cargo build --release` and `tauri build --no-bundle` need none of this: only bundling
 produces the `.sig` files.
 
-Run the produced `MD Viewer_0.4.0_x64-setup.exe`, install, then double-click any
+Run the produced `MD Viewer_<version>_x64-setup.exe`, install, then double-click any
 `.md` file. If Windows asks which app to use, pick **MD Viewer** and tick
 *Always use this app*.
 
@@ -116,7 +116,7 @@ so an image without it remains the one case worth exercising explicitly.
 Unattended checks:
 
 ```powershell
-& ".\src-tauri\target\release\bundle\nsis\MD Viewer_0.4.0_x64-setup.exe" /S
+& ".\src-tauri\target\release\bundle\nsis\MD Viewer_<version>_x64-setup.exe" /S
 & "$env:LOCALAPPDATA\MD Viewer\uninstall.exe" /S
 ```
 
@@ -241,9 +241,9 @@ caveats that always apply to a fresh Windows instance:
 | Image lightbox | Click an image in `samples\sample.md` → it opens at full size over a dimmed backdrop; Esc or a click outside closes it. |
 | Window geometry | Resize and move the window, close it, relaunch → it returns to the same size and place (`%LOCALAPPDATA%\mdviewer\window.json`, switched in Settings). |
 | File icon | In Explorer a `.md` shows the document page icon, not the app tile. After installing, run the app once: the installer writes the app icon on the ProgId and the first launch corrects it. |
-| Command line | `src-tauri\target\release\mdviewer.exe --version` prints `mdviewer 0.4.0`; `--register-default` exits 0 and points the `MDViewer.Markdown` ProgId at that executable. |
-| Tests | `cd src-tauri; cargo test` → 33 pass, 1 ignored: argument parsing and CLI flags, decoding, rendering, sanitising, alignment, image sizing, syntax highlighting, window geometry, the embedded file icon, recent-file filtering, installer/config consistency and render speed, plus one opt-in registry test. |
-| Front-end tests | `node scripts/dev-server.js`, then open <http://localhost:8123/preview/tests.html> → `RESULT: PASS 91/91`. CI runs the same page in headless Edge (falling back to Chrome) and fails on anything but `data-result="pass"`. |
+| Command line | `src-tauri\target\release\mdviewer.exe --version` prints `mdviewer <version>`; `--register-default` exits 0 and points the `MDViewer.Markdown` ProgId at that executable. |
+| Tests | `cd src-tauri; cargo test` → 39 pass, 1 ignored: argument parsing and CLI flags, decoding, rendering, sanitising, alignment, image sizing, syntax highlighting, sub/superscript, window geometry, the embedded file icon, recent-file filtering, the update check and its throttle, installer/config consistency and render speed, plus one opt-in registry test. |
+| Front-end tests | `node scripts/dev-server.js`, then open <http://localhost:8123/preview/tests.html> → `RESULT: PASS 104/104`. CI runs the same page in headless Edge (falling back to Chrome) and fails on anything but `data-result="pass"`. |
 
 ## Front-end tests
 

@@ -169,19 +169,21 @@ Listed so the answer is explicit, not to invite debate:
 - **Printing and PDF export** — a reader with no print action has no route to it.
   Print styles were written and then removed again rather than left in the sheet
   unreachable.
-- **Telemetry, accounts, or network calls** at startup. Remote images in a
-  document are the user's content, not our traffic.
+- **Telemetry and accounts.** The app reports nothing about you anywhere. The one
+  request it makes on its own is the update check — a single GET for a public release
+  manifest, at most once a day, carrying nothing but the request itself. That is not
+  telemetry, and it turns off in one click. Everything else the app fetches is either
+  the document on disk or an image the document points at, which is the user's content
+  rather than our traffic.
 - **Bundling a browser engine** (Electron-style) — WebView2 is the platform.
 - **A "total memory < 30 MB" target** — that requires dropping the webview
   entirely; the measured tradeoff is documented in [PERFORMANCE.md](PERFORMANCE.md).
 - **A plugin system** — the security surface is not worth it for a viewer.
-- **Auto-update** — would need `tauri-plugin-updater`, signed bundles and a release
-  host, so signing keys and a decision about where update metadata lives. That is a
-  lot of machinery for a viewer that ships two files a release.
-- **macOS and Linux** — Windows is the verified target, and association plus
-  packaging are entirely different flows rather than a port: each platform would
-  need its own implementation and verification matrix. macOS would also need a
-  reverse-DNS bundle identifier (`mdviewer` is Windows/Linux-shaped).
+
+Two entries left this list by shipping rather than by changing our minds: **macOS and
+Linux packages** (0.7.0) and **auto-update** (0.8.0). They are recorded in
+[CHANGELOG.md](CHANGELOG.md), which is where a shipped feature belongs — this list is
+for what is *not* planned.
 
 ## Contributing to the roadmap
 

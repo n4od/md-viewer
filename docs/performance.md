@@ -53,8 +53,9 @@ pretend otherwise. WebView2 itself — spawning the browser process, the rendere
 the GPU process and the utility process, then launching a document — is the
 dominant term in both numbers, and it is not under the app's control. What *is*
 under the app's control has been kept minimal: a 4.4 MB single binary, no
-bundler, no framework, no web fonts, no network requests at start, one process
-for app logic, and a ~94 ms render for a 124 KiB document.
+bundler, no framework, no web fonts, one process for app logic, and a ~94 ms
+render for a 124 KiB document. The once-a-day update check is spawned off the main
+thread and is not in the start-up path these numbers measure.
 
 If those two budgets are hard requirements, the honest options are:
 

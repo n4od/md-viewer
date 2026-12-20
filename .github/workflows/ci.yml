@@ -32,15 +32,16 @@ jobs:
       # that the strip used to carry, three window buttons and their two glyphs), and
       # 118/70 -> 124/75 for the updater (the Updates fieldset, the check/install
       # flow and its five phases, and the event subscription that has to precede the
-      # catch-up read).
+      # catch-up read), and 124/75 -> 150/94 for split view (two full panes with their
+      # own scroll, find, outline and progress, a draggable divider, and Ctrl+\).
       # Still far below what a bundler or a framework would cost, which is what the
       # ceiling is for.
       - name: Frontend size budget
         working-directory: .
         shell: pwsh
         run: |
-          $totalBudget = 124KB
-          $jsBudget    = 75KB
+          $totalBudget = 150KB
+          $jsBudget    = 94KB
           $total = (Get-ChildItem src -File | Measure-Object -Property Length -Sum).Sum
           $js    = (Get-Item src/app.js).Length
           'src/ total {0:N1} KB of {1:N0} KB; app.js {2:N1} KB of {3:N0} KB' -f `

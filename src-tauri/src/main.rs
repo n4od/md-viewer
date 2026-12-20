@@ -10,6 +10,7 @@
 // Release builds are GUI-only: no console window flashes on startup.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -129,12 +130,17 @@ struct Viewer {
     /// Rendered once during setup, before the webview exists, so the first paint
     /// already has content.
     initial: Mutex<Option<Document>>,
-    /// The document currently on screen; the file watcher uses it to discard
-    /// events for files the user has already navigated away from.
+    /// The document most recently opened; the fallback folder for relative links
+    /// that did not name their own document, and the folder for the "set as default"
+    /// temporary file.
     current: Mutex<Option<PathBuf>>,
-    /// Held only to keep the watcher alive. Dropping it stops the watch thread.
-    watcher: Mutex<Option<RecommendedWatcher>>,
-    /// Bumped on every open; stale watch threads notice and exit.
+    /// Watched documents by path. Each entry holds its watcher alive (dropping it
+    /// thoroughly disconnects the channel and lets the thread finish) and the
+    /// generation its thread was started with. Split view can show two files at
+    /// once, so one slot is not enough; `release_path` drops a closed document.
+    watchers: Mutex<HashMap<PathBuf, (RecommendedWatcher, u64)>>,
+    /// Bumped on every watch registration; a thread whose generation no longer
+    /// matches (same file reopened, or released) exits on its next event.
     generation: AtomicU64,
 }
 
@@ -2063,10 +2069,15 @@ fn watch_file(app: &AppHandle, path: PathBuf) {
 
     let generation = {
         let state = app.state::<Viewer>();
-        // Replacing the watcher drops the previous one, which disconnects its
-        // channel and lets that thread finish.
-        *state.watcher.lock().unwrap() = Some(watcher);
-        state.generation.fetch_add(1, Ordering::SeqCst)
+        let generation = state.generation.fetch_add(1, Ordering::SeqCst);
+        // Replacing an entry drops the previous watcher for the same file, which
+        // disconnects its channel and lets that thread finish.
+        state
+            .watchers
+            .lock()
+            .unwrap()
+            .insert(path.clone(), (watcher, generation));
+        generation
     };
 
     let app = app.clone();
@@ -2094,18 +2105,18 @@ fn watch_file(app: &AppHandle, path: PathBuf) {
                     }
                     dirty = false;
 
+                    // The thread owns this document only while its registration is
+                    // still the live one: closing the tab drops the watcher, and a
+                    // re-open replaces it with a newer generation.
                     let state = app.state::<Viewer>();
-                    if state.generation.load(Ordering::SeqCst) != generation {
-                        return; // another file is open now
-                    }
-                    let still_current = state
-                        .current
+                    let still_watched = state
+                        .watchers
                         .lock()
                         .unwrap()
-                        .as_ref()
-                        .map(|current| paths_equal(current, &path))
+                        .get(&path)
+                        .map(|(_, current)| *current == generation)
                         .unwrap_or(false);
-                    if !still_current {
+                    if !still_watched {
                         return;
                     }
 
@@ -2189,10 +2200,30 @@ fn load_path(app: AppHandle, path: String) -> Document {
     prepare_document(&app, Path::new(&path))
 }
 
+/// Stop watching a file that no longer has a tab. Dropping the watcher disconnects
+/// its channel, so the thread exits.
 #[tauri::command]
-fn reload(state: State<'_, Viewer>) -> Option<Document> {
-    let path = state.current.lock().unwrap().clone()?;
-    Some(load_document(&path))
+fn release_path(app: AppHandle, path: String) {
+    let path = absolutize(Path::new(&path));
+    let state = app.state::<Viewer>();
+    state.watchers.lock().unwrap().remove(&path);
+    let mut current = state.current.lock().unwrap();
+    if current
+        .as_ref()
+        .map(|watched| paths_equal(watched, &path))
+        .unwrap_or(false)
+    {
+        *current = None;
+    }
+}
+
+/// Keep the native window title in step with the focused pane's document. The
+/// frontend owns which pane is focused, so it is the one that knows the name.
+#[tauri::command]
+fn set_title(app: AppHandle, title: String) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_title(&title);
+    }
 }
 
 /// The version this build reports, for the About line in Settings.
@@ -2509,7 +2540,7 @@ async fn open_dialog(app: AppHandle) -> Result<Option<Document>, String> {
 /// Resolve a link click. External URLs are opened with the OS default browser;
 /// relative links to other Markdown files are loaded in place.
 #[tauri::command]
-fn open_link(app: AppHandle, href: String) -> LinkOutcome {
+fn open_link(app: AppHandle, href: String, base: Option<String>) -> LinkOutcome {
     use tauri_plugin_opener::OpenerExt;
 
     let href = href.trim().to_string();
@@ -2545,13 +2576,22 @@ fn open_link(app: AppHandle, href: String) -> LinkOutcome {
         None => {}
     }
 
-    // Relative link: resolve against the folder of the document on screen.
-    let base = {
-        let state = app.state::<Viewer>();
-        let current = state.current.lock().unwrap().clone();
-        match current.and_then(|path| path.parent().map(Path::to_path_buf)) {
-            Some(dir) => dir,
-            None => return LinkOutcome::ignored(),
+    // Relative link: resolve against the folder of the document the link was
+    // clicked in (the frontend names it, because split view can show two documents),
+    // falling back to the last one loaded when no base was sent.
+    let named_base = base
+        .filter(|value| !value.is_empty())
+        .map(|value| absolutize(Path::new(&value)))
+        .and_then(|path| path.parent().map(Path::to_path_buf));
+    let base = match named_base {
+        Some(dir) => dir,
+        None => {
+            let state = app.state::<Viewer>();
+            let current = state.current.lock().unwrap().clone();
+            match current.and_then(|path| path.parent().map(Path::to_path_buf)) {
+                Some(dir) => dir,
+                None => return LinkOutcome::ignored(),
+            }
         }
     };
 
@@ -2811,7 +2851,8 @@ fn run(startup_path: Option<PathBuf>) {
             ready,
             initial_document,
             load_path,
-            reload,
+            release_path,
+            set_title,
             open_dialog,
             open_link,
             make_default,

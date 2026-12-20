@@ -485,6 +485,237 @@ var stopWatchdog = function () {};
   const afterSwitch = q2(".tab.active .tab-open");
   is("and becomes the active document", afterSwitch && afterSwitch.textContent, "one.md");
 
+  /* ---------- split view ---------- */
+  mark("split view");
+  const frame3 = document.createElement("iframe");
+  frame3.id = "fixture3";
+  frame3.title = "fixture (split view)";
+  frame3.style.cssText = "width:1024px;height:768px;border:1px solid #ccc;margin-top:16px";
+  document.body.appendChild(frame3);
+  frame3.src = "harness.html";
+  const doc3 = await frameReady(frame3);
+  const win3 = frame3.contentWindow;
+  const q3 = function (selector) { return doc3.querySelector(selector); };
+  const qa3 = function (selector) { return Array.prototype.slice.call(doc3.querySelectorAll(selector)); };
+  for (let i = 0; i < 400 && !q3("#doc h1"); i++) await tick();
+  const emit3 = function (payload) {
+    win3.__previewEmit("md://open", Object.assign({}, win3.__previewPayload, payload));
+  };
+  const tabByText = function (text) {
+    return qa3("#tabs .tab").find(function (wrap) {
+      return wrap.querySelector(".tab-open").textContent === text;
+    });
+  };
+  const focusPane = function (selector) {
+    doc3.querySelector(selector).dispatchEvent(new win3.Event("pointerdown", { bubbles: true }));
+  };
+
+  ok("split view starts off", q3("#pane-b").hidden && q3("#divider").hidden &&
+     q3("#btn-split").getAttribute("aria-pressed") === "false" && !doc3.body.classList.contains("is-split"));
+  ok("the left pane is focused at start", q3("#pane-a").classList.contains("is-focused"));
+
+  // With one document, the split button opens an empty right pane instead of duplicating it.
+  q3("#btn-split").click();
+  await tick(); await tick();
+  ok("split opens with one document", !q3("#pane-b").hidden && !q3("#divider").hidden &&
+     doc3.body.classList.contains("is-split") && q3("#btn-split").getAttribute("aria-pressed") === "true");
+  ok("an empty pane says so", !q3("#pane-b-empty").hidden && q3("#doc-b").hidden);
+  ok("the empty pane does not duplicate the open document", q3("#tabs").hidden && qa3("#tabs .tab").length === 0);
+  q3("#btn-split").click();
+  await tick();
+  ok("split closes again", q3("#pane-b").hidden && !doc3.body.classList.contains("is-split") &&
+     q3("#btn-split").getAttribute("aria-pressed") === "false");
+
+  // A second document, then Ctrl+\ fills the new pane with the other open tab.
+  emit3({ path: "C:/notes/other.md", name: "other.md",
+    html: '<h1 id="o">Other</h1><p>alpha beta</p><h2 id="o2">Other two</h2>' });
+  await tick(); await tick();
+  is("the second document opens in the focused pane", q3("#doc h1").textContent, "Other");
+  is("and lands in the tab strip", qa3("#tabs .tab").length, 2);
+  const loadsBeforeSplit = win3.__previewLoads.length;
+  press(doc3.body, "\\", { ctrlKey: true });
+  for (let i = 0; i < 100 && !q3("#doc-b h1"); i++) await tick();
+  ok("Ctrl+\\ opens the split", doc3.body.classList.contains("is-split") && !q3("#pane-b").hidden);
+  ok("the new pane receives the other open document", q3("#doc-b h1") && q3("#doc-b h1").textContent.length > 0);
+  is("its title line names it", q3("#pane-b-name").textContent, "sample.md");
+  is("the left pane keeps its document", q3("#doc h1").textContent, "Other");
+  is("opening the split loads the second document", win3.__previewLoads.length - loadsBeforeSplit, 1);
+  is("focus stays in the left pane", q3(".pane.is-focused").id, "pane-a");
+  is("the active tab still names the left pane's document", q3(".tab.active .tab-open").textContent, "other.md");
+  ok("each pane has its own scroll container", q3("#main") !== q3("#pane-b-body"));
+
+  // Clicking the tab of the document already in the other pane focuses that pane, no reload.
+  const loadsBeforeFocus = win3.__previewLoads.length;
+  const sampleTab = tabByText("sample.md").querySelector(".tab-open");
+  sampleTab.focus();
+  sampleTab.click();
+  await tick(); await tick();
+  is("a tab already in the other pane focuses that pane", q3(".pane.is-focused").id, "pane-b");
+  is("without loading it again", win3.__previewLoads.length, loadsBeforeFocus);
+  is("the strip's active tab follows the focused pane", q3(".tab.active .tab-open").textContent, "sample.md");
+  is("the left pane is untouched", q3("#doc h1").textContent, "Other");
+
+  // The outline follows the focused pane: sample.md has many headings, other.md two.
+  is("the outline shows the focused pane's headings", qa3("#toc-list a").length,
+     qa3("#doc-b h1,#doc-b h2,#doc-b h3,#doc-b h4,#doc-b h5,#doc-b h6").length);
+  ok("that outline is not the other pane's", qa3("#toc-list a").length !== 2);
+  const otherTab = tabByText("other.md").querySelector(".tab-open");
+  otherTab.click();
+  await tick(); await tick();
+  is("the tab of the left pane focuses the left pane", q3(".pane.is-focused").id, "pane-a");
+  is("the outline switches with focus", qa3("#toc-list a").length, 2);
+
+  // A background tab loads into the focused pane, leaving the other pane alone.
+  emit3({ path: "C:/notes/third.md", name: "third.md", html: '<h1 id="t">Third</h1><p>third body</p>' });
+  await tick(); await tick();
+  is("a new document opens in the focused pane", q3("#doc h1").textContent, "Third");
+  is("the right pane keeps its document", q3("#pane-b-name").textContent, "sample.md");
+  const loadsBeforeTabLoad = win3.__previewLoads.length;
+  const bgTab = tabByText("other.md").querySelector(".tab-open");
+  bgTab.focus();
+  bgTab.click();
+  await tick(); await tick();
+  // The harness's fake load_path always returns the sample payload under the requested
+  // path, so the name is what proves which document was loaded into the left pane.
+  is("a background tab loads into the focused pane", q3("#pane-a-name").textContent, "other.md");
+  is("that load is a real load", win3.__previewLoads.length, loadsBeforeTabLoad + 1);
+  is("and the other pane is unchanged", q3("#pane-b-name").textContent, "sample.md");
+
+  // Per-pane find: "needle" occurs twice on the left and four times on the right.
+  focusPane("#pane-a");
+  emit3({ path: "C:/notes/find-a.md", name: "find-a.md",
+    html: '<h1 id="fa">Find A</h1><p>needle one needle two</p><h2 id="fa2">A two</h2>' });
+  await tick(); await tick();
+  focusPane("#pane-b");
+  emit3({ path: "C:/notes/find-b.md", name: "find-b.md",
+    html: '<h1 id="fb">Find B</h1><p>needle needle needle needle</p><h2 id="fb2">B two</h2><h2 id="fb3">B three</h2>' });
+  await tick(); await tick();
+  is("the right pane shows its new document", q3("#doc-b h1").textContent, "Find B");
+  is("the left pane is still there", q3("#doc h1").textContent, "Find A");
+  press(doc3.body, "f", { ctrlKey: true });
+  await tick();
+  focusPane("#pane-a");
+  await tick();
+  q3("#find-input").value = "needle";
+  q3("#find-input").dispatchEvent(new win3.Event("input", { bubbles: true }));
+  await new Promise(function (resolve) { setTimeout(resolve, 260); });
+  is("find counts only the focused pane", q3("#find-count").textContent, "1/2");
+  focusPane("#pane-b");
+  await tick();
+  is("a tab's find query does not follow into another document", q3("#find-input").value, "");
+  is("so the new document has no matches yet", q3("#find-count").textContent, "0/0");
+  q3("#find-input").value = "needle";
+  q3("#find-input").dispatchEvent(new win3.Event("input", { bubbles: true }));
+  await new Promise(function (resolve) { setTimeout(resolve, 260); });
+  is("find counts the right pane's matches", q3("#find-count").textContent, "1/4");
+  focusPane("#pane-a");
+  await tick();
+  is("each tab keeps its own find query", q3("#find-input").value, "needle");
+  is("focusing the left pane re-runs find there", q3("#find-count").textContent, "1/2");
+  focusPane("#pane-b");
+  await tick();
+  is("focusing the right pane re-runs find there again", q3("#find-count").textContent, "1/4");
+  press(q3("#find-input"), "Escape");
+  await tick();
+  ok("Escape closes the find bar", q3("#findbar").hidden);
+
+  // Per-pane scrolling and progress lines.
+  const tallHtml = function (label) {
+    let html = '<h1 id="t' + label + '">Tall ' + label + "</h1>";
+    for (let i = 0; i < 80; i++) {
+      html += '<h2 id="t' + label + i + '">' + label + " " + i + "</h2><p>Filler paragraph " + i +
+        " with enough words to make the document tall and scrollable.</p>";
+    }
+    return html;
+  };
+  focusPane("#pane-a");
+  emit3({ path: "C:/notes/tall-a.md", name: "tall-a.md", html: tallHtml("A") });
+  await tick(); await tick();
+  focusPane("#pane-b");
+  emit3({ path: "C:/notes/tall-b.md", name: "tall-b.md", html: tallHtml("B") });
+  await tick(); await tick();
+  q3("#main").scrollTop = 600;
+  q3("#main").dispatchEvent(new win3.Event("scroll"));
+  q3("#pane-b-body").scrollTop = 900;
+  q3("#pane-b-body").dispatchEvent(new win3.Event("scroll"));
+  await new Promise(function (resolve) { setTimeout(resolve, 80); });
+  ok("each pane scrolls on its own", q3("#main").scrollTop > 500 && q3("#pane-b-body").scrollTop > 800 &&
+     q3("#main").scrollTop !== q3("#pane-b-body").scrollTop,
+     q3("#main").scrollTop + " / " + q3("#pane-b-body").scrollTop);
+  const fillA = parseFloat(q3("#pane-a-progress-fill").style.width);
+  const fillB = parseFloat(q3("#pane-b-progress-fill").style.width);
+  ok("each pane has its own progress fill", fillA > 0 && fillB > fillA,
+     "A " + fillA + "%, B " + fillB + "%");
+  is("the top progress line copies the focused pane", q3("#progress").style.width, q3("#pane-b-progress-fill").style.width);
+
+  // A live reload is routed to the pane showing that path, not the focused pane.
+  win3.__previewEmit("md://reload", Object.assign({}, win3.__previewPayload, {
+    path: "C:/notes/tall-a.md", name: "tall-a.md",
+    html: '<h1 id="ra">Reloaded A</h1><p>fresh from disk</p>'
+  }));
+  await tick(); await tick();
+  is("a reload event updates the matching pane", q3("#doc h1").textContent, "Reloaded A");
+  is("the other pane is not reloaded", q3("#doc-b h1").textContent, "Tall B");
+
+  // The divider drags, double-click resets it.
+  const splitRect = q3("#split").getBoundingClientRect();
+  const beforeA = q3("#pane-a").getBoundingClientRect().width;
+  const drag = function (type, x) {
+    q3("#divider").dispatchEvent(new win3.MouseEvent(type, { bubbles: true, clientX: x }));
+  };
+  drag("pointerdown", splitRect.left + beforeA);
+  drag("pointermove", splitRect.left + beforeA + 120);
+  drag("pointerup", splitRect.left + beforeA + 120);
+  await tick();
+  const draggedA = q3("#pane-a").getBoundingClientRect().width;
+  ok("dragging the divider resizes the panes", Math.abs(draggedA - (beforeA + 120)) < 6,
+     beforeA + " -> " + draggedA);
+  q3("#divider").dispatchEvent(new win3.MouseEvent("dblclick", { bubbles: true }));
+  await tick();
+  ok("double-clicking the divider restores an even split",
+     Math.abs(q3("#pane-a").getBoundingClientRect().width - splitRect.width / 2) < 3);
+
+  // Closing the split keeps the focused pane's document.
+  focusPane("#pane-b");
+  await tick();
+  is("pointer focus moves to the right pane", q3(".pane.is-focused").id, "pane-b");
+  press(doc3.body, "\\", { ctrlKey: true });
+  await tick(); await tick();
+  ok("Ctrl+\\ closes the split", !doc3.body.classList.contains("is-split") &&
+     q3("#pane-b").hidden && q3("#divider").hidden && q3("#btn-split").getAttribute("aria-pressed") === "false");
+  is("the focused pane's document survives in the single pane", q3("#doc h1").textContent, "Tall B");
+  ok("the right pane is emptied", q3("#doc-b").hidden && q3("#doc-b").textContent === "");
+  is("the strip's active tab follows into the single pane", q3(".tab.active .tab-open").textContent, "tall-b.md");
+
+  /* ---------- split view: closing a pane's document ---------- */
+  mark("split close");
+  const frame4 = document.createElement("iframe");
+  frame4.id = "fixture4";
+  frame4.title = "fixture (split close)";
+  frame4.style.cssText = "width:1024px;height:768px;border:1px solid #ccc;margin-top:16px";
+  document.body.appendChild(frame4);
+  frame4.src = "harness.html";
+  const doc4 = await frameReady(frame4);
+  const win4 = frame4.contentWindow;
+  const q4 = function (selector) { return doc4.querySelector(selector); };
+  const qa4 = function (selector) { return Array.prototype.slice.call(doc4.querySelectorAll(selector)); };
+  for (let i = 0; i < 400 && !q4("#doc h1"); i++) await tick();
+  win4.__previewEmit("md://open", Object.assign({}, win4.__previewPayload, {
+    path: "C:/notes/second.md", name: "second.md", html: '<h1 id="s">Second</h1><p>two</p>'
+  }));
+  await tick(); await tick();
+  q4("#btn-split").click();
+  for (let i = 0; i < 100 && !q4("#doc-b h1"); i++) await tick();
+  is("the split puts the other tab in the right pane", q4("#pane-b-name").textContent, "sample.md");
+  is("and keeps the current one on the left", q4("#doc h1").textContent, "Second");
+  q4("#pane-b").dispatchEvent(new win4.Event("pointerdown", { bubbles: true }));
+  q4("#pane-b-close").click();
+  await tick(); await tick();
+  ok("closing the right pane's last tab folds the split", !doc4.body.classList.contains("is-split") && q4("#pane-b").hidden);
+  is("the remaining document takes the whole window", q4("#doc h1").textContent, "Second");
+  ok("the closed document is gone from the strip", qa4("#tabs .tab").length === 0 && q4("#tabs").hidden);
+  ok("and a lone document is named in the bar again", !q4("#win-title").hidden && q4("#win-title").textContent === "second.md");
+
   /* ---------- report ---------- */
   mark("report");
   stopWatchdog();

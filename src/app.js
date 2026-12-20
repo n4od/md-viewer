@@ -95,20 +95,24 @@
   var $ = function (id) { return document.getElementById(id); };
   var noop = function () {};
 
-  /* The page does not scroll: #main is the only scroll container (see styles.css), so
-   * every read or move of the reading position goes through these rather than the
-   * window. Scrolling it is also what fires the scroll event the rest of the UI
-   * listens for, and scroll events do not bubble, which is why the listener is on the
-   * container itself. */
-  function readingTop() { return $("main").scrollTop; }
-  function readingHeight() { return $("main").clientHeight; }
-  function readingTo(top, smooth) {
-    $("main").scrollTo({ top: top, behavior: smooth ? "smooth" : "instant" });
+  /* The page does not scroll: a pane's body (`pane.view`) is the reading surface, so
+   * every read or move of the reading position goes through a pane rather than the
+   * window or a fixed id. Split view is the same surface twice, which is why nothing
+   * here reaches for #main directly; the focused pane is the default. Scrolling is
+   * also what fires the scroll event the rest of the UI listens for, and scroll events
+   * do not bubble, which is why the listener is on the container itself. */
+  var activePane = null;
+
+  function readingTop(pane) { return (pane || activePane).view.scrollTop; }
+  function readingHeight(pane) { return (pane || activePane).view.clientHeight; }
+  function readingTo(top, smooth, pane) {
+    (pane || activePane).view.scrollTo({ top: top, behavior: smooth ? "smooth" : "instant" });
   }
   /* A viewport-relative `getBoundingClientRect().top` as an offset inside the reading
    * surface, which is what scrolling it takes. */
-  function readingOffset(viewportTop) {
-    return viewportTop - $("main").getBoundingClientRect().top + readingTop();
+  function readingOffset(viewportTop, pane) {
+    pane = pane || activePane;
+    return viewportTop - pane.view.getBoundingClientRect().top + pane.view.scrollTop;
   }
 
   function fmtInt(n) {
@@ -215,26 +219,69 @@
    * ------------------------------------------------------------------ */
 
   function boot() {
-    var docEl = $("doc");
     var skipLink = $("skip-link");
     var welcome = $("welcome");
-    var errorCard = $("error");
     var welcomeError = $("welcome-error");
-    var footer = $("doc-footer");
     var toc = $("toc");
     var tocScrim = $("toc-scrim");
     var tocList = $("toc-list");
     var progress = $("progress");
+    var stickyHead = $("sticky-head");
     var toastEl = $("toast");
     var dropzone = $("dropzone");
+    var splitEl = $("split");
+    var divider = $("divider");
+    var splitBtn = $("btn-split");
 
-    var current = null;      // last rendered document payload
-    var headings = [];       // [{ id, level, el }]
+    /* Each pane is a complete reader: its own scroll container, article, footer, error
+     * card, title line and progress line. The shared chrome — the tab strip, the
+     * outline, the find bar and the pinned section title — follows the focused pane. */
+    function makePane(id, viewId, docId, footerId, wordsId, pathId, errorId, errorTextId, retryId, nameId, closeId, fillId, emptyId) {
+      return {
+        id: id,
+        el: $(id),
+        view: $(viewId),
+        docEl: $(docId),
+        footerEl: $(footerId),
+        footerWordsEl: $(wordsId),
+        footerPathEl: $(pathId),
+        errorEl: $(errorId),
+        errorTextEl: $(errorTextId),
+        errorRetryEl: $(retryId),
+        nameEl: $(nameId),
+        closeEl: $(closeId),
+        progressEl: $(fillId),
+        emptyEl: emptyId ? $(emptyId) : null,
+        current: null,          // last rendered document payload
+        headings: [],           // [{ id, level, el }]
+        headingTops: null,      // document offsets, measured once per layout
+        activeId: null,
+        renderToken: 0,         // bumped per render; cancels a chunk pump
+        scrollQueued: false,
+        positionTimer: null,
+        positionDirty: false
+      };
+    }
+
+    var paneA = makePane(
+      "pane-a", "main", "doc", "doc-footer", "footer-words", "footer-path",
+      "error", "error-text", "error-retry", "pane-a-name", "pane-a-close", "pane-a-progress-fill", null
+    );
+    var paneB = makePane(
+      "pane-b", "pane-b-body", "doc-b", "doc-b-footer", "footer-b-words", "footer-b-path",
+      "error-b", "error-b-text", "error-b-retry", "pane-b-name", "pane-b-close", "pane-b-progress-fill", "pane-b-empty"
+    );
+    var panes = [paneA, paneB];
+    activePane = paneA;
+
     var spinner = null;
     var tabs = [];           // [{ path, name, query, pending }] in strip order
-    var activePath = null;   // the tab whose document is on screen
+    var activePath = null;   // the tab whose document is in the focused pane
     var focusAfterRender = null; // tab path that should own focus after the strip rebuilds
     var MAX_TABS = 12;       // a cap on what a restored session can cost
+    var splitOn = false;
+    var lastTitle = null;
+    var stickyLimit = 0;
 
     /* ---------- toast ---------- */
 
@@ -314,12 +361,83 @@
       open.className = "btn-ghost";
     }
 
+    /* ---------- panes ---------- */
+
+    /* Which pane an element belongs to, or null when it is shared chrome. */
+    function paneOf(el) {
+      for (var i = 0; i < panes.length; i++) {
+        if (panes[i].el.contains(el)) return panes[i];
+      }
+      return null;
+    }
+
+    /* The pane currently displaying `path`, if any. A document lives in at most one
+     * pane at a time; clicking its tab focuses that pane instead of loading it twice. */
+    function paneShowing(path) {
+      if (!path) return null;
+      for (var i = 0; i < panes.length; i++) {
+        if (panes[i].current && panes[i].current.path === path) return panes[i];
+      }
+      return null;
+    }
+
+    /* Headings are looked up inside the pane rather than with getElementById: two
+     * different documents can produce the same slug ("notes") and the other pane
+     * comes first in the DOM. */
+    function headingEl(pane, id) {
+      if (!id) return null;
+      for (var i = 0; i < pane.headings.length; i++) {
+        if (pane.headings[i].id === id) return pane.headings[i].el;
+      }
+      return null;
+    }
+
+    /* The window title names the focused pane's document. Rust is told every time,
+     * not only when the title string changes: prepare_document sets the native title
+     * to whichever file load_path opened, which in split view can be the unfocused
+     * pane, so a background load has to be corrected even when document.title did not
+     * change. */
+    function updateTitle() {
+      var doc = activePane && activePane.current;
+      var title = doc ? doc.name + " — MD Viewer" : "MD Viewer";
+      if (title !== lastTitle) {
+        lastTitle = title;
+        document.title = title;
+      }
+      invoke("set_title", { title: title }).catch(noop);
+    }
+
+    function syncFindInput() {
+      var tab = tabs[tabIndex(activePath)];
+      var input = $("find-input");
+      if (input) input.value = (tab && tab.query) || "";
+    }
+
+    /* Move focus between panes: the strip, outline, find bar, pinned title, progress
+     * line and window title all follow the focused pane. */
+    function setFocusedPane(pane) {
+      if (!pane || pane === activePane) return;
+      activePane = pane;
+      paneA.el.classList.toggle("is-focused", pane === paneA);
+      paneB.el.classList.toggle("is-focused", pane === paneB);
+      activePath = pane.current ? pane.current.path : null;
+      syncFindInput();
+      buildToc(pane.headings);
+      stickyLimit = 0;
+      positionSticky();
+      updateActiveHeading(true);
+      updateProgress();
+      updateTitle();
+      find.refresh();
+      renderTabs();
+    }
+
     /* ---------- tabs ---------- */
 
-    /* The tab set is frontend state. Rust keeps exactly one active document, and
-     * switching a tab is just `load_path` — which re-points the watcher, the
-     * asset scope and the window title at that document, so a background tab is
-     * re-read (and therefore fresh) when you switch back to it. */
+    /* The tab set is frontend state. Rust keeps one document per load, and switching
+     * a tab is just `load_path` — which points the asset scope and watcher at that
+     * document, so a background tab is re-read (and therefore fresh) when it is
+     * loaded into a pane. */
 
     function tabIndex(path) {
       for (var i = 0; i < tabs.length; i++) {
@@ -335,17 +453,10 @@
       var index = tabIndex(doc.path);
       if (index === -1) {
         tabs.push({ path: doc.path, name: doc.name || doc.path, query: "", pending: false });
-        index = tabs.length - 1;
       } else {
         tabs[index].name = doc.name || doc.path;
         tabs[index].pending = false;
       }
-      activePath = doc.path;
-      // Each tab keeps its own find query. Restoring it here means finishRender()
-      // re-collects matches for the document that is now on screen, not the last.
-      var input = $("find-input");
-      if (input) input.value = tabs[index].query || "";
-      renderTabs();
     }
 
     /* The strip is rebuilt from `tabs` on every change, which is simple but replaces
@@ -387,7 +498,7 @@
       if (!multiple) {
         // The strip just disappeared under the focus ring; hand focus back to the
         // document rather than letting it fall to <body>.
-        if (hadFocus) docEl.focus();
+        if (hadFocus) activePane.docEl.focus();
         saveTabs();
         return;
       }
@@ -437,7 +548,7 @@
       if (hadFocus || wanted) {
         var target = tabButton(wanted || (focused && focused.path), focused && focused.close);
         if (target) target.focus();
-        else docEl.focus();
+        else activePane.docEl.focus();
       }
       saveTabs();
     }
@@ -512,14 +623,18 @@
         .catch(function () { return false; });
     }
 
+    /* A tab click (or arrow key) targets the focused pane, except when that document
+     * is already on screen in the other pane: then the point is to go and read it,
+     * so focus moves there instead of loading a second copy. */
     function activateTab(path) {
-      if (path === activePath) {
-        focusAfterRender = path;
-        renderTabs();
+      focusAfterRender = path;
+      var owner = paneShowing(path);
+      if (owner) {
+        if (owner !== activePane) setFocusedPane(owner);
+        else renderTabs();
         return;
       }
-      focusAfterRender = path;
-      openPath(path);
+      openPath(path, activePane);
     }
 
     /* Left/right and Home/End move inside the strip and activate as they go: the
@@ -538,27 +653,55 @@
       activateTab(tabs[next].path);
     });
 
+    /* Remove `path` from the strip. Whichever pane was showing it moves on to the
+     * nearest remaining tab the other pane is not already showing; when there is no
+     * such tab, the split folds back to the one document that is left. */
     function closeTab(path) {
       var index = tabIndex(path);
       if (index === -1) return;
+      var owner = paneShowing(path);
       tabs.splice(index, 1);
-      // Focus the tab that took this one's place, not whatever <body> ends up as.
+      invoke("release_path", { path: path }).catch(noop);
       var neighbour = tabs.length ? tabs[Math.min(index, tabs.length - 1)].path : null;
       if (neighbour) focusAfterRender = neighbour;
 
-      if (path !== activePath) { renderTabs(); return; }
       if (!tabs.length) {
         // The last document is gone: back to the welcome screen, and drop the
-        // rendered article so it holds no memory.
+        // rendered articles so they hold no memory.
+        savePositionNow(paneA);
+        savePositionNow(paneB);
+        paneA.current = null;
+        paneB.current = null;
+        collapseSplit();
+        clearPane(paneA);
+        clearPane(paneB);
         activePath = null;
-        current = null;
         renderTabs();
         showWelcome();
-        docEl.textContent = "";
         $("welcome-open").focus();
         return;
       }
-      openPath(neighbour);
+      if (!owner) { renderTabs(); return; }
+
+      // Find a document for the emptied pane: the neighbour first, then any tab not
+      // already on screen in the other pane.
+      var other = owner === paneA ? paneB : paneA;
+      var replacement = null;
+      var start = Math.min(index, tabs.length - 1);
+      for (var step = 0; step < tabs.length; step++) {
+        var candidate = tabs[(start + step) % tabs.length];
+        if (other.current && other.current.path === candidate.path) continue;
+        replacement = candidate.path;
+        break;
+      }
+      if (replacement) {
+        focusAfterRender = replacement;
+        openPath(replacement, owner);
+        return;
+      }
+      // Only the other pane's document remains: show it alone, in pane A.
+      setFocusedPane(other);
+      collapseSplit();
     }
 
     /* The recent list and the default-app status are the welcome screen's, and
@@ -574,13 +717,18 @@
       prepareWelcome();
       document.body.classList.remove("has-doc");
       welcome.hidden = false;
-      docEl.hidden = true;
-      footer.hidden = true;
-      errorCard.hidden = true;
+      paneA.current = null;
+      paneA.headings = [];
+      paneA.headingTops = null;
+      paneA.docEl.hidden = true;
+      paneA.footerEl.hidden = true;
+      paneA.errorEl.hidden = true;
+      paneA.nameEl.textContent = "";
+      paneA.closeEl.hidden = true;
       skipLink.hidden = true;
       setActiveHeadings([]);
       closeToc();
-      document.title = "MD Viewer";
+      updateTitle();
       updateProgress();
     }
 
@@ -590,10 +738,111 @@
       welcomeError.textContent = message;
     }
 
-    function showDocError(message, canRetry) {
-      errorCard.hidden = false;
-      $("error-text").textContent = message;
-      $("error-retry").hidden = !canRetry;
+    function showDocError(pane, message, canRetry) {
+      pane.errorEl.hidden = false;
+      pane.errorTextEl.textContent = message;
+      pane.errorRetryEl.hidden = !canRetry;
+    }
+
+    /* Drop a document from a pane without touching its tab. Pane A's empty state is
+     * the welcome screen; pane B has its own empty state inside the split. */
+    function clearPane(pane) {
+      pane.current = null;
+      pane.headings = [];
+      pane.headingTops = null;
+      pane.activeId = null;
+      pane.renderToken++;
+      pane.docEl.textContent = "";
+      pane.docEl.hidden = true;
+      pane.footerEl.hidden = true;
+      pane.errorEl.hidden = true;
+      pane.nameEl.textContent = "";
+      pane.nameEl.title = "";
+      pane.closeEl.hidden = true;
+      if (pane.emptyEl) pane.emptyEl.hidden = false;
+    }
+
+    /* ---------- split view ---------- */
+
+    function nextOtherTab(excludePath) {
+      var index = tabIndex(excludePath);
+      for (var step = 1; step <= tabs.length; step++) {
+        var tab = tabs[(index + step + tabs.length) % tabs.length];
+        if (tab.path !== excludePath) return tab.path;
+      }
+      return null;
+    }
+
+    /* The pinned title is fixed to the viewport in single view and to the focused
+     * pane's column in split view. */
+    function positionSticky() {
+      if (!splitOn) {
+        stickyHead.style.left = "";
+        stickyHead.style.width = "";
+        stickyHead.style.right = "";
+        return;
+      }
+      var rect = activePane.el.getBoundingClientRect();
+      stickyHead.style.left = rect.left + "px";
+      stickyHead.style.width = rect.width + "px";
+      stickyHead.style.right = "auto";
+    }
+
+    function openSplit() {
+      if (splitOn || !paneA.current) return;
+      splitOn = true;
+      document.body.classList.add("is-split");
+      paneB.el.hidden = false;
+      divider.hidden = false;
+      splitBtn.setAttribute("aria-pressed", "true");
+      setFocusedPane(paneA);
+      // Give the new pane another open document, if there is one.
+      var other = nextOtherTab(paneA.current.path);
+      if (other) openPath(other, paneB);
+      else clearPane(paneB);
+      stickyLimit = 0;
+      positionSticky();
+    }
+
+    function collapseSplit() {
+      if (!splitOn) return;
+      var keep = activePane;
+      var keepDoc = keep.current;
+      if (keepDoc) savePositionNow(keep);
+      splitOn = false;
+      document.body.classList.remove("is-split");
+      paneB.el.hidden = true;
+      divider.hidden = true;
+      splitBtn.setAttribute("aria-pressed", "false");
+      paneA.el.style.flex = "";
+      paneB.el.style.flex = "";
+      clearPane(paneB);
+      if (keep === paneB && keepDoc) {
+        activePane = paneA;
+        paneA.el.classList.add("is-focused");
+        paneB.el.classList.remove("is-focused");
+        render(paneA, keepDoc, { reset: true });
+      } else if (activePane !== paneA) {
+        setFocusedPane(paneA);
+      }
+      stickyLimit = 0;
+      positionSticky();
+      renderTabs();
+    }
+
+    function toggleSplit() {
+      if (splitOn) collapseSplit();
+      else openSplit();
+    }
+
+    function setSplitWidth(px) {
+      var rect = splitEl.getBoundingClientRect();
+      var min = 240;
+      var width = Math.max(min, Math.min(rect.width - min - 1, px));
+      paneA.el.style.flex = "0 0 " + width + "px";
+      paneB.el.style.flex = "1 1 auto";
+      panes.forEach(function (pane) { pane.headingTops = null; });
+      positionSticky();
     }
 
     /* ---------- document rendering ---------- */
@@ -604,7 +853,6 @@
     // the win is painting the first chunk long before the last one is built.
     var PROGRESSIVE_HTML = 1 << 20;      // 1 MiB of HTML (~400 KiB of markdown)
     var PROGRESSIVE_CHUNK = 128 << 10;   // 128 KiB per chunk (measured sweet spot)
-    var renderToken = 0;                 // bumped per render; cancels a chunk pump
 
     // Elements that never need a matching close tag, so they must not change the
     // nesting depth while scanning.
@@ -665,44 +913,60 @@
       return chunks;
     }
 
-    function render(doc, options) {
+    function render(pane, doc, options) {
       options = options || {};
+      pane = pane || activePane;
       if (!doc) { showWelcome(); return; }
       if (doc.error) {
         var message = "Could not open " + (doc.path || "file") + "\n" + doc.error;
-        if (current && !options.reset) {
+        if (pane.current && !options.reset) {
           // Keep the last good render on screen: an editor that saves by
           // deleting and rewriting the file must not blank the article.
-          showDocError(message, true);
-        } else {
+          showDocError(pane, message, true);
+        } else if (pane === paneA) {
           welcomeError.textContent = message;
           welcomeError.hidden = false;
           showWelcomeState();
+        } else {
+          clearPane(pane);
+          showDocError(pane, message, false);
         }
         toast(doc.error);
         return;
       }
 
-      var previousScroll = options.preserveScroll ? readingTop() : 0;
-      var sameFile = current && current.path === doc.path;
+      var previousScroll = options.preserveScroll ? readingTop(pane) : 0;
+      var sameFile = pane.current && pane.current.path === doc.path;
 
-      current = doc;
+      pane.current = doc;
       rememberTab(doc);
+      if (pane === activePane) {
+        activePath = doc.path;
+        // Each tab keeps its own find query. Restoring it here means finishRender()
+        // re-collects matches for the document that is now on screen, not the last.
+        syncFindInput();
+      }
       welcome.hidden = true;
       welcomeError.hidden = true;
-      errorCard.hidden = true;
-      docEl.hidden = false;
+      pane.errorEl.hidden = true;
+      pane.docEl.hidden = false;
+      if (pane.emptyEl) pane.emptyEl.hidden = true;
       document.body.classList.add("has-doc");
-      footer.hidden = false;
+      pane.footerEl.hidden = false;
       skipLink.hidden = false;
+      pane.nameEl.textContent = doc.name || doc.path || "";
+      pane.nameEl.title = doc.path || "";
+      pane.closeEl.hidden = false;
+      updateTitle();
+      renderTabs();
 
-      var token = ++renderToken;
+      var token = ++pane.renderToken;
 
       // A large document is built and attached a chunk at a time so the first
       // screen paints long before the last chunk exists; a small one is faster
       // in a single pass.
       if ((doc.html || "").length >= PROGRESSIVE_HTML) {
-        renderProgressive(doc, options, previousScroll, sameFile, token);
+        renderProgressive(pane, doc, options, previousScroll, sameFile, token);
         return;
       }
 
@@ -710,84 +974,86 @@
       // the task ends, so enhance + outline cost one pass (staging the tree in a
       // detached container and moving it in measured *slower* — an extra tree move
       // for no layout saving: 211 ms vs 131 ms on an 80 KiB document).
-      docEl.innerHTML = doc.html || "";
+      pane.docEl.innerHTML = doc.html || "";
 
-      headings = enhance(docEl);
-      headingTops = null;   // offsets changed with the document
-      buildToc(headings);
-      finishRender(doc, options, previousScroll, sameFile);
+      pane.headings = enhance(pane.docEl);
+      pane.headingTops = null;   // offsets changed with the document
+      if (pane === activePane) buildToc(pane.headings);
+      finishRender(pane, doc, options, previousScroll, sameFile);
     }
 
     /* Everything that needs the whole document already in the DOM. */
-    function finishRender(doc, options, previousScroll, sameFile) {
-      updateHeader(doc);
-      updateFooter(doc);
-      rewriteLocalImages(doc);
+    function finishRender(pane, doc, options, previousScroll, sameFile) {
+      updateFooter(pane, doc);
+      rewriteLocalImages(pane, doc);
 
       // Local images can reflow the page when they finish loading, which moves
       // every heading after them; drop the cached offsets when that happens.
-      docEl.querySelectorAll("img").forEach(function (img) {
+      pane.docEl.querySelectorAll("img").forEach(function (img) {
         if (img.complete) return;
-        img.addEventListener("load", function () { headingTops = null; }, { once: true });
+        img.addEventListener("load", function () { pane.headingTops = null; }, { once: true });
       });
 
       if (sameFile && options.preserveScroll) {
         // A live reload of the document already on screen: keep reading position.
-        readingTo(previousScroll, false);
+        readingTo(previousScroll, false, pane);
       } else if (sameFile) {
         // Explicitly re-opened the same file: start at the top.
-        readingTo(0, false);
+        readingTo(0, false, pane);
       } else {
         // A different document: resume where it was left. Images may still be
         // loading, so the browser clamps this to the height that exists yet.
         var stored = resumeEnabled() ? readPositions()[doc.path] : null;
         var target = typeof stored === "number" ? stored : 0;
-        readingTo(target, false);
-        if (target > 200) {
+        readingTo(target, false, pane);
+        if (target > 200 && pane === activePane) {
           setTimeout(function () {
             toast("Resumed where you left off — Home jumps to the top");
           }, 500);
         }
       }
       updateProgress();
-      updateActiveHeading();
+      if (pane === activePane) {
+        updateActiveHeading(true);
+        find.refresh();
+      }
+      updateTitle();
       pushRecent(doc);
-      find.refresh();
 
-      if (doc.truncated) {
+      if (doc.truncated && pane === activePane) {
         setTimeout(function () {
           toast("Large file — rendering the first " + fmtInt(16) + " MB only");
         }, 400);
       }
-      if (options.notice) toast(options.notice);
+      if (options.notice && pane === activePane) toast(options.notice);
     }
 
     /* Build a large document in top-level chunks, yielding to the browser between
-     * them. `headings` grows as chunks arrive so the outline's scroll-spy stays
+     * them. `pane.headings` grows as chunks arrive so the outline's scroll-spy stays
      * usable while the rest is still being attached. */
-    function renderProgressive(doc, options, previousScroll, sameFile, token) {
+    function renderProgressive(pane, doc, options, previousScroll, sameFile, token) {
       var chunks = splitTopLevelHtml(doc.html || "", PROGRESSIVE_CHUNK);
       var state = { used: Object.create(null), found: [] };
       var stage = document.createElement("div");
       var index = 0;
 
-      headings = state.found;
-      docEl.textContent = "";
-      tocList.textContent = "";
+      pane.headings = state.found;
+      pane.docEl.textContent = "";
+      if (pane === activePane) tocList.textContent = "";
 
       function step() {
-        if (token !== renderToken) return;   // a newer render has taken over
+        if (token !== pane.renderToken) return;   // a newer render has taken over
         stage.innerHTML = chunks[index++];
         var from = state.found.length;
         enhance(stage, state);
-        appendToc(state.found, from);
+        if (pane === activePane) appendToc(state.found, from);
         var frag = document.createDocumentFragment();
         while (stage.firstChild) frag.appendChild(stage.firstChild);
-        docEl.appendChild(frag);
+        pane.docEl.appendChild(frag);
         if (index < chunks.length) { scheduleChunk(step); return; }
-        headingTops = null;
-        if (state.found.length < 2) buildToc(state.found);   // "no headings" note
-        finishRender(doc, options, previousScroll, sameFile);
+        pane.headingTops = null;
+        if (pane === activePane && state.found.length < 2) buildToc(state.found);   // "no headings" note
+        finishRender(pane, doc, options, previousScroll, sameFile);
       }
       step();
     }
@@ -795,10 +1061,16 @@
     function showWelcomeState() {
       document.body.classList.remove("has-doc");
       welcome.hidden = false;
-      docEl.hidden = true;
-      footer.hidden = true;
-      docEl.textContent = "";
-      current = null;
+      paneA.docEl.hidden = true;
+      paneA.footerEl.hidden = true;
+      paneA.docEl.textContent = "";
+      paneA.current = null;
+      paneA.headings = [];
+      paneA.headingTops = null;
+      paneA.nameEl.textContent = "";
+      paneA.closeEl.hidden = true;
+      setActiveHeadings([]);
+      updateTitle();
     }
 
     /* Add ids to headings, wrap tables/pre and give code blocks a toolbar.
@@ -875,7 +1147,7 @@
      * asset protocol. The folder itself was scoped by Rust when it opened the
      * file, and the path keeps the platform's separator style because that is
      * what `convertFileSrc` (and the scope it is checked against) expects. */
-    function rewriteLocalImages(doc) {
+    function rewriteLocalImages(pane, doc) {
       var base = (doc.dir || "").replace(/[\\/]+$/, "");
       if (!base) return;
 
@@ -883,7 +1155,7 @@
       var sep = windows ? "\\" : "/";
       var root = base.replace(/[\\/]/g, sep);
 
-      docEl.querySelectorAll("img[src]").forEach(function (img) {
+      pane.docEl.querySelectorAll("img[src]").forEach(function (img) {
         var src = img.getAttribute("src") || "";
         if (!src) return;
         if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(src) || src.startsWith("//")) return;
@@ -939,31 +1211,25 @@
       tocList.appendChild(frag);
     }
 
-    function scrollToId(id) {
-      var el = document.getElementById(id);
+    function scrollToId(id, pane) {
+      pane = pane || activePane;
+      var el = headingEl(pane, id);
       if (!el) return;
-      var top = readingOffset(el.getBoundingClientRect().top) - 18;
-      readingTo(top, true);
+      var top = readingOffset(el.getBoundingClientRect().top, pane) - 18;
+      readingTo(top, true, pane);
     }
 
-    /* Only the webview's own title: the window title bar names the document, and a tab
-     * names it again when more than one is open, so the toolbar carries no title. The
-     * reading stats moved to the footer, where the word count already lived. */
-    function updateHeader(doc) {
-      document.title = doc.name + " — MD Viewer";
-    }
-
-    function updateFooter(doc) {
+    function updateFooter(pane, doc) {
       var bits = [];
       if (doc.words) {
         bits.push(fmtInt(doc.words) + " words");
         bits.push(Math.max(1, Math.round(doc.words / 220)) + " min");
       }
       if (doc.truncated) bits.push("truncated");
-      $("footer-words").textContent = bits.join(" · ");
+      pane.footerWordsEl.textContent = bits.join(" · ");
       var stamp = fmtStamp(doc.modified);
       var path = doc.path || "";
-      $("footer-path").textContent = stamp ? path + "  ·  " + stamp : path;
+      pane.footerPathEl.textContent = stamp ? path + "  ·  " + stamp : path;
     }
 
     /* Reading position per document: a long file reopens where it was left. The
@@ -975,13 +1241,11 @@
       } catch (_) { return {}; }
     }
 
-    var positionTimer = null;
-    var positionDirty = false;
-
-    function writePosition() {
-      if (!current || !current.path || !resumeEnabled()) return;
+    function writePosition(pane) {
+      var doc = pane && pane.current;
+      if (!doc || !doc.path || !resumeEnabled()) return;
       var map = readPositions();
-      map[current.path] = Math.round(readingTop());
+      map[doc.path] = Math.round(readingTop(pane));
       var keys = Object.keys(map);
       if (keys.length > 60) {
         keys.slice(0, keys.length - 60).forEach(function (key) { delete map[key]; });
@@ -992,77 +1256,94 @@
     /* Leading edge plus trailing debounce: the first scroll of a burst is written
      * straight away (so closing the window right after scrolling cannot lose it),
      * and the resting position is written when the burst stops. */
-    function schedulePositionSave() {
-      if (!current || !current.path) return;
-      if (!positionDirty) {
-        positionDirty = true;
-        writePosition();
+    function schedulePositionSave(pane) {
+      if (!pane.current || !pane.current.path) return;
+      if (!pane.positionDirty) {
+        pane.positionDirty = true;
+        writePosition(pane);
       }
-      clearTimeout(positionTimer);
-      positionTimer = setTimeout(function () {
-        writePosition();
-        positionDirty = false;
+      clearTimeout(pane.positionTimer);
+      pane.positionTimer = setTimeout(function () {
+        writePosition(pane);
+        pane.positionDirty = false;
       }, 400);
+    }
+
+    /* Write a pane's position now (before moving or closing its document). */
+    function savePositionNow(pane) {
+      if (!pane || !pane.current || !pane.current.path) return;
+      clearTimeout(pane.positionTimer);
+      pane.positionDirty = false;
+      writePosition(pane);
     }
 
     /* ---------- scroll: progress bar + active heading ---------- */
 
-    var scrollQueued = false;
-    function onScroll() {
-      if (scrollQueued) return;
-      scrollQueued = true;
+    function onPaneScroll(pane) {
+      if (pane.scrollQueued) return;
+      pane.scrollQueued = true;
       requestAnimationFrame(function () {
-        scrollQueued = false;
+        pane.scrollQueued = false;
         updateProgress();
-        updateActiveHeading();
-        schedulePositionSave();
+        if (pane === activePane) {
+          updateActiveHeading();
+          updateSticky();
+        }
+        schedulePositionSave(pane);
       });
     }
 
+    function paneRatio(pane) {
+      var height = pane.view.scrollHeight - pane.view.clientHeight;
+      return height > 40 ? Math.min(1, Math.max(0, pane.view.scrollTop / height)) : 0;
+    }
+
     function updateProgress() {
-      var height = $("main").scrollHeight - readingHeight();
-      var ratio = height > 40 ? Math.min(1, Math.max(0, readingTop() / height)) : 0;
+      panes.forEach(function (pane) {
+        pane.progressEl.style.width = (paneRatio(pane) * 100).toFixed(2) + "%";
+      });
+      var ratio = paneRatio(activePane);
       progress.style.width = (ratio * 100).toFixed(2) + "%";
       progress.style.opacity = ratio > 0 ? "1" : "0";
     }
-
-    var activeId = null;
-    var headingTops = null;   // document offsets, measured once per layout
 
     /* Reading offsetTop for every heading on every scroll tick was the only part of
      * the UI that scaled linearly with document size (measured 0.75 ms per tick at
      * 500 headings, so ~7.5 ms at 5000). Measure once per layout, then binary
      * search: no layout reads and O(log n) per tick. */
-    function measureHeadings() {
-      headingTops = headings.map(function (item) { return item.el.offsetTop; });
+    function measureHeadings(pane) {
+      pane.headingTops = pane.headings.map(function (item) { return item.el.offsetTop; });
     }
 
-    function headingIndexAt(threshold) {
-      if (!headingTops || headingTops.length !== headings.length) measureHeadings();
+    function headingIndexAt(pane, threshold) {
+      if (!pane.headingTops || pane.headingTops.length !== pane.headings.length) measureHeadings(pane);
+      var tops = pane.headingTops;
       var low = 0;
-      var high = headingTops.length - 1;
+      var high = tops.length - 1;
       var found = -1;
       while (low <= high) {
         var mid = (low + high) >> 1;
-        if (headingTops[mid] <= threshold) { found = mid; low = mid + 1; }
+        if (tops[mid] <= threshold) { found = mid; low = mid + 1; }
         else { high = mid - 1; }
       }
       return found;
     }
 
-    function updateActiveHeading() {
-      if (!headings.length) {
+    function updateActiveHeading(force) {
+      var pane = activePane;
+      if (!pane.headings.length) {
         setActiveHeadings([]);
         return;
       }
-      var threshold = readingTop() + 40;
-      var index = headingIndexAt(threshold);
-      var picked = index >= 0 ? headings[index] : headings[0];
-      if (picked && picked.id !== activeId) setActiveHeadings([picked.id]);
+      var threshold = readingTop(pane) + 40;
+      var index = headingIndexAt(pane, threshold);
+      var picked = index >= 0 ? pane.headings[index] : pane.headings[0];
+      if (picked && (force || picked.id !== pane.activeId)) setActiveHeadings([picked.id]);
     }
 
     function setActiveHeadings(ids) {
-      activeId = ids.length ? ids[0] : null;
+      var pane = activePane;
+      pane.activeId = ids.length ? ids[0] : null;
       tocList.querySelectorAll("a").forEach(function (a) {
         var on = ids.indexOf(a.getAttribute("href").slice(1)) !== -1;
         a.classList.toggle("active", on);
@@ -1072,47 +1353,51 @@
       });
       // The pinned bar keeps the current section in view; before anything has been
       // picked it shows the document name.
-      var bar = $("sticky-head");
-      if (bar) {
-        var picked = activeId ? document.getElementById(activeId) : null;
-        bar.textContent = picked ? picked.textContent : (current && current.name) || "";
+      if (stickyHead) {
+        var picked = headingEl(pane, pane.activeId);
+        stickyHead.textContent = picked ? picked.textContent : (pane.current && pane.current.name) || "";
       }
       updateSticky();
     }
 
     /* The pinned bar repeats the heading you can already see, so it only paints once
-     * that heading has scrolled under it. Measured from CSS rather than hard-coded, and
-     * refreshed on resize; called on the scroll event itself so it never lags the text
-     * by a frame. */
-    var stickyLimit = 0;
+     * that heading has scrolled under it. Measured from CSS rather than hard-coded,
+     * and refreshed on resize; called on the scroll event itself so it never lags the
+     * text by a frame. */
     function measureSticky() {
       var root = getComputedStyle(document.documentElement);
       var chrome = $("topbar").getBoundingClientRect().height;
+      // Pane title + progress line are display:none in single view, so this adds 0
+      // there and the split's own chrome when it is showing.
+      var head = activePane.el.querySelector(".pane-head");
+      var line = activePane.el.querySelector(".pane-progress");
+      if (head) chrome += head.getBoundingClientRect().height;
+      if (line) chrome += line.getBoundingClientRect().height;
       stickyLimit = chrome + (parseFloat(root.getPropertyValue("--sticky-h")) || 0) - 6;
     }
     function updateSticky() {
       if (!stickyLimit) measureSticky();
-      var picked = activeId ? document.getElementById(activeId) : null;
-      $("sticky-head").classList.toggle(
+      var picked = headingEl(activePane, activePane.activeId);
+      stickyHead.classList.toggle(
         "on",
         !!picked && picked.getBoundingClientRect().bottom < stickyLimit
       );
     }
 
-    // Scroll events do not bubble and the reading surface is the scroller now, so this
-    // listens on the container itself rather than on the window.
-    $("main").addEventListener(
-      "scroll",
-      function () {
-        updateSticky();
-        onScroll();
-      },
-      { passive: true }
-    );
+    // Scroll events do not bubble and each pane body is a scroller, so this listens
+    // on the containers themselves rather than on the window.
+    panes.forEach(function (pane) {
+      pane.view.addEventListener("scroll", function () {
+        if (pane === activePane) updateSticky();
+        onPaneScroll(pane);
+      }, { passive: true });
+    });
     window.addEventListener("resize", function () {
-      headingTops = null;   // wrapping and widths change with the viewport
+      panes.forEach(function (pane) { pane.headingTops = null; });   // wrapping and widths change with the viewport
       stickyLimit = 0;
-      onScroll();
+      positionSticky();
+      updateProgress();
+      updateActiveHeading();
       updateSticky();
     });
 
@@ -1144,33 +1429,50 @@
     }
 
     function toggleToc() {
-      if (tocOpen) closeToc(); else if (current) openToc();
+      if (tocOpen) closeToc(); else if (activePane.current) openToc();
     }
 
     /* ---------- opening documents ---------- */
 
-    function openPath(path) {
+    /* Open a document into `pane` (the focused pane by default). A file that is
+     * already on screen in the other pane is focused there rather than loaded twice:
+     * the same document in both halves would scroll as two copies of one thing. */
+    function openDocument(doc, pane, options) {
+      if (!doc) return;
+      pane = pane || activePane;
+      if (doc.path) {
+        var owner = paneShowing(doc.path);
+        if (owner && owner !== pane) { setFocusedPane(owner); return; }
+      }
+      render(pane, doc, options || { reset: true });
+    }
+
+    function openPath(path, pane) {
+      pane = pane || activePane;
       return invoke("load_path", { path: path })
-        .then(function (doc) { if (doc) render(doc, { reset: true }); })
+        .then(function (doc) { if (doc) openDocument(doc, pane, { reset: true }); })
         .catch(function (error) { toast(String(error && error.message || error)); });
     }
 
     async function openDialog() {
       try {
         var doc = await invoke("open_dialog");
-        if (doc) render(doc, { reset: true });
+        if (doc) openDocument(doc, activePane, { reset: true });
       } catch (error) {
         toast("Open dialog failed: " + String(error.message || error));
       }
     }
 
-    async function reloadFile() {
-      if (!current) { openDialog(); return; }
+    async function reloadFile(pane) {
+      pane = pane || activePane;
+      if (!pane.current) { openDialog(); return; }
       try {
-        var doc = await invoke("reload");
-        if (doc) render(doc, { preserveScroll: true, notice: "Reloaded from disk" });
+        // load_path rather than reload: Rust's `reload` reads its one "current"
+        // path, which in split view may be the other pane's document.
+        var doc = await invoke("load_path", { path: pane.current.path });
+        if (doc) render(pane, doc, { preserveScroll: true, notice: "Reloaded from disk" });
       } catch (error) {
-        showDocError("Reload failed: " + String(error.message || error), true);
+        showDocError(pane, "Reload failed: " + String(error.message || error), true);
       }
     }
 
@@ -1202,18 +1504,20 @@
       $("lightbox-img").removeAttribute("src");
     }
 
-    // Bound to the article so an image wrapped in
+    // Bound to both articles so an image wrapped in
     // a link opens the picture instead of navigating away.
-    docEl.addEventListener("click", function (event) {
-      var img = event.target.closest && event.target.closest("img");
-      if (!img || !img.getAttribute("src")) return;
-      event.preventDefault();
-      event.stopPropagation();
-      var big = $("lightbox-img");
-      big.src = img.getAttribute("src");
-      big.alt = img.alt || "";
-      lightbox.hidden = false;
-      $("lightbox-close").focus();
+    panes.forEach(function (pane) {
+      pane.docEl.addEventListener("click", function (event) {
+        var img = event.target.closest && event.target.closest("img");
+        if (!img || !img.getAttribute("src")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        var big = $("lightbox-img");
+        big.src = img.getAttribute("src");
+        big.alt = img.alt || "";
+        lightbox.hidden = false;
+        $("lightbox-close").focus();
+      });
     });
 
     lightbox.addEventListener("click", function (event) {
@@ -1235,20 +1539,26 @@
     document.addEventListener("click", async function (event) {
       var anchor = event.target.closest && event.target.closest("a[href]");
       if (!anchor) return;
+      event.preventDefault();
+      var pane = paneOf(anchor) || activePane;
       var href = anchor.getAttribute("href");
       if (!href || href.startsWith("#")) {
-        if (href && href.length > 1) {
-          event.preventDefault();
-          scrollToId(decodeURIComponent(href.slice(1)));
-        }
+        if (href && href.length > 1) scrollToId(decodeURIComponent(href.slice(1)), pane);
         return;
       }
-      event.preventDefault();
       try {
-        var result = await invoke("open_link", { href: href });
+        // A relative link resolves against the folder of the document it was
+        // clicked in, which in split view need not be Rust's last-opened file.
+        var result = await invoke("open_link", {
+          href: href,
+          base: pane.current && pane.current.path ? pane.current.path : null
+        });
         if (!result) return;
         if (result.kind === "external") return;
-        if (result.kind === "document" && result.doc) { render(result.doc, { reset: true }); return; }
+        if (result.kind === "document" && result.doc) {
+          openDocument(result.doc, pane, { reset: true });
+          return;
+        }
         if (result.kind === "missing") toast("Not found: " + href);
       } catch (error) {
         toast("Could not follow link: " + String(error.message || error));
@@ -1312,12 +1622,13 @@
        * counter still tells the truth. */
       function collect(term) {
         clear();
-        if (!term || term.length < 2 || docEl.hidden) return;
+        var doc = activePane.docEl;
+        if (!term || term.length < 2 || doc.hidden) return;
 
         var matcher;
         try { matcher = buildMatcher(term); } catch (_) { return; }
 
-        var walker = document.createTreeWalker(docEl, NodeFilter.SHOW_TEXT, {
+        var walker = document.createTreeWalker(doc, NodeFilter.SHOW_TEXT, {
           acceptNode: function (node) {
             if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
             var parent = node.parentElement;
@@ -1359,8 +1670,9 @@
         }
         count.textContent = (index + 1) + "/" + total;
         var rect = range.getBoundingClientRect();
-        var target = readingOffset(rect.top) - readingHeight() / 2;
-        readingTo(target, true);
+        var pane = activePane;
+        var target = readingOffset(rect.top, pane) - readingHeight(pane) / 2;
+        readingTo(target, true, pane);
       }
 
       function open() {
@@ -1378,7 +1690,7 @@
         if (lastFocus && document.contains(lastFocus) && typeof lastFocus.focus === "function") {
           lastFocus.focus();
         } else {
-          docEl.focus();
+          activePane.docEl.focus();
         }
         lastFocus = null;
       }
@@ -1672,6 +1984,11 @@
         toggleToc();
         return;
       }
+      if (mod && (event.key === "\\" || event.code === "Backslash")) {
+        event.preventDefault();
+        toggleSplit();
+        return;
+      }
       if (mod && event.shiftKey && event.key.toLowerCase() === "l") {
         event.preventDefault();
         cycleTheme();
@@ -1694,7 +2011,7 @@
         return;
       }
       if (mod && !event.shiftKey && event.key.toLowerCase() === "w") {
-        if (!tabs.length) return;
+        if (!activePath) return;
         event.preventDefault();
         closeTab(activePath);
         return;
@@ -1705,7 +2022,7 @@
         var key = event.key.toLowerCase();
         if (key === "j" || key === "k") {
           event.preventDefault();
-          $("main").scrollBy({
+          activePane.view.scrollBy({
             top: (key === "j" ? 1 : -1) * Math.round(readingHeight() * 0.42),
             behavior: "smooth"
           });
@@ -1737,13 +2054,73 @@
       if (last && last.path) openPath(last.path);
     });
 
+    // Focus follows the pointer and the keyboard: pressing anywhere in a pane (its
+    // title line, its article, its empty state) makes it the one the strip, outline,
+    // find bar and title follow.
+    panes.forEach(function (pane) {
+      pane.el.addEventListener("pointerdown", function () { setFocusedPane(pane); });
+      pane.el.addEventListener("focusin", function () { setFocusedPane(pane); });
+      pane.errorRetryEl.addEventListener("click", function () { reloadFile(pane); });
+      pane.closeEl.addEventListener("click", function () {
+        if (pane.current && pane.current.path) closeTab(pane.current.path);
+      });
+    });
+    $("pane-b-open").addEventListener("click", function () {
+      setFocusedPane(paneB);
+      openDialog();
+    });
+
+    splitBtn.addEventListener("click", toggleSplit);
+
+    // Divider drag: the left pane takes the pointer's width, the right takes the rest.
+    // Double-click returns to an even split; arrow keys nudge it for keyboard users.
+    var dividerDragging = false;
+    divider.addEventListener("pointerdown", function (event) {
+      if (!splitOn) return;
+      dividerDragging = true;
+      divider.classList.add("dragging");
+      if (divider.setPointerCapture) {
+        try { divider.setPointerCapture(event.pointerId); } catch (_) {}
+      }
+      event.preventDefault();
+    });
+    divider.addEventListener("pointermove", function (event) {
+      if (!dividerDragging) return;
+      setSplitWidth(event.clientX - splitEl.getBoundingClientRect().left);
+    });
+    function endDividerDrag() {
+      if (!dividerDragging) return;
+      dividerDragging = false;
+      divider.classList.remove("dragging");
+      panes.forEach(function (pane) { pane.headingTops = null; });
+    }
+    divider.addEventListener("pointerup", endDividerDrag);
+    divider.addEventListener("pointercancel", endDividerDrag);
+    function resetSplitWidth() {
+      paneA.el.style.flex = "";
+      paneB.el.style.flex = "";
+      panes.forEach(function (pane) { pane.headingTops = null; });
+      positionSticky();
+    }
+    divider.addEventListener("dblclick", resetSplitWidth);
+    divider.addEventListener("keydown", function (event) {
+      if (!splitOn) return;
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        event.preventDefault();
+        var width = paneA.el.getBoundingClientRect().width + (event.key === "ArrowLeft" ? -24 : 24);
+        setSplitWidth(width);
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        resetSplitWidth();
+      }
+    });
+
     // Remember each tab's find query, so switching documents switches the search
     // with it. The find module listens on the same input for collection.
     $("find-input").addEventListener("input", function () {
       var tab = tabs[tabIndex(activePath)];
       if (tab) tab.query = $("find-input").value;
     });
-    $("error-retry").addEventListener("click", reloadFile);
     $("recent-clear").addEventListener("click", function () {
       try { localStorage.removeItem(RECENT_KEY); } catch (_) {}
       renderRecent();
@@ -1810,8 +2187,8 @@
     });
     $("skip-link").addEventListener("click", function (event) {
       event.preventDefault();
-      docEl.focus();
-      docEl.scrollIntoView({ block: "start", behavior: "smooth" });
+      activePane.docEl.focus();
+      activePane.docEl.scrollIntoView({ block: "start", behavior: "smooth" });
     });
 
     function setDragOverlay(active) {
@@ -1943,14 +2320,19 @@
 
     function subscribe() {
       listen("md://open", function (event) {
-        if (event.payload) render(event.payload, { reset: true });
+        if (event.payload) openDocument(event.payload, activePane, { reset: true });
       });
       listen("md://reload", function (event) {
-        if (event.payload) render(event.payload, { preserveScroll: true, notice: "Reloaded from disk" });
+        if (!event.payload) return;
+        // A file changed on disk: update whichever pane is showing it. A background
+        // tab is not loaded at all, and will be re-read fresh when it is opened.
+        var pane = paneShowing(event.payload.path);
+        if (pane) render(pane, event.payload, { preserveScroll: true, notice: "Reloaded from disk" });
       });
       listen("md://error", function (event) {
         var message = (event.payload && event.payload.message) || "Unknown error";
-        if (current) showDocError(message, true); else { welcomeError.textContent = message; welcomeError.hidden = false; }
+        if (activePane.current) showDocError(activePane, message, true);
+        else { welcomeError.textContent = message; welcomeError.hidden = false; }
         toast(message);
       });
       listen("md://notice", function (event) {
@@ -1983,19 +2365,19 @@
 
     invoke("initial_document")
       .then(function (doc) {
-        if (doc) { render(doc, { reset: true }); return; }
+        if (doc) { render(paneA, doc, { reset: true }); return; }
         // "Reopen the documents I had open" is safe to persist now that the settings
         // panel is a permanent place to turn it back off.
         var last = reopenEnabled() ? readRecent()[0] : null;
         var saved = reopenEnabled() ? readTabSet() : null;
         if (!saved) {
-          if (last && last.path) openPath(last.path);
+          if (last && last.path) openPath(last.path, paneA);
           else showWelcome();
           return;
         }
         return restoreTabs(saved).then(function (restored) {
           if (restored) return;
-          if (last && last.path) openPath(last.path);
+          if (last && last.path) openPath(last.path, paneA);
           else showWelcome();
         });
       })

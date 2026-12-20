@@ -29,7 +29,7 @@ described separately because the boundary between them is the whole design.
 │  └─ dev-server.js                 tiny static server for the preview harness
 ├─ preview/
 │  ├─ harness.html                  index.html + a fake Tauri bridge, for CSS work
-│  ├─ tests.html                    104 behavioural checks, run in a real browser
+│  ├─ tests.html                    161 behavioural checks, run in a real browser
 │  └─ wide.html                     1280x900 iframe shell for desktop layout checks
 ├─ docs/
 │  ├─ architecture.md               this file
@@ -86,9 +86,9 @@ Each section of the backend reads as follows:
 | `render_markdown` | `pulldown-cmark` (CommonMark + GFM tables, task lists, strikethrough, footnotes, alerts, definition lists, front-matter suppression) → HTML. |
 | `sanitize` | `ammonia` allow-list pass over that HTML. |
 | `load_document` | Bundles rendered HTML + metadata (name, folder, size, mtime, words, lines) into the `Document` payload. |
-| `prepare_document` | Marks the file as current, grants the asset scope for its folder, sets the window title, starts the watcher. |
-| `watch_file` | `notify` on the **parent folder** with a 180 ms debounce → emits `md://reload`. |
-| commands | `ready`, `initial_document`, `load_path`, `reload`, `open_dialog`, `open_link`. |
+| `prepare_document` | Marks the file as current, grants the asset scope for its folder, sets the window title, registers its watcher. |
+| `watch_file` | One `notify` watcher per loaded document on its **parent folder**, 180 ms debounce → emits `md://reload` while that entry is still live. |
+| commands | `ready`, `initial_document`, `load_path`, `release_path`, `set_title`, `open_dialog`, `open_link`. |
 | `run()` | Plugin registration, setup hook, webview drag & drop, window creation. |
 
 ### Startup handshake (why launching feels instant)
@@ -117,11 +117,12 @@ Commands (webview → Rust):
 | :-- | :-- | :-- |
 | `ready` | — | "first paint done, show the window". |
 | `initial_document` | `Document?` | The document rendered at startup. |
-| `load_path(path)` | `Document` | Recent-files list, relative links, switching tabs. |
-| `reload` | `Document?` | `Ctrl+R` / `F5`. |
+| `load_path(path)` | `Document` | Recent-files list, relative links, switching tabs, loading a pane, reloading the focused pane (`Ctrl+R` / `F5`). |
+| `release_path(path)` | — | Drops the watcher for a closed tab. |
+| `set_title(title)` | — | Keeps the native title bar on the focused pane's document. |
 | `filter_existing(paths)` | `Vec<String>` | Prunes recent entries whose file has been moved or deleted. |
 | `open_dialog` | `Document?` | `Ctrl+O` (and drag & drop, which goes through the same path). |
-| `open_link(href)` | `LinkOutcome` | Link clicks: external → OS browser, sibling `.md` → open in place, missing → notice. |
+| `open_link(href, base?)` | `LinkOutcome` | Link clicks: external → OS browser, sibling `.md` → open in place, missing → notice. `base` is the document the link was clicked in, so relative links resolve in the right pane. |
 | `make_default` | `DefaultReport` | Registers MD Viewer as a `.md` handler (writing the document icon out too), tells the shell, then shows the Windows picker. |
 | `default_status` | `DefaultStatus` | Whether MD Viewer currently owns `.md`, and which extensions it claims — drives the empty-state line and the Settings panel. |
 | `app_version` | `String` | The About line in Settings, read from the binary so it cannot drift. |
@@ -145,9 +146,20 @@ viewer is running — Windows forwards the new process's argv to the running
 instance, which loads the file, emits `md://open`, and focuses the window.
 
 The frontend turns that document into a tab. Opening a file that is already a tab
-activates it instead of duplicating it, so a second double-click is safe. Rust still
-tracks exactly one active document: switching a tab is just `load_path`, which
-re-points the file watcher, the asset scope and the window title at that document.
+activates it instead of duplicating it, so a second double-click is safe. Rust watches
+every document a pane has loaded (`Viewer.watchers`, keyed by path) and grants asset
+scope for each folder additively; `release_path` removes a watcher when its tab closes.
+The frontend owns which pane is focused and tells Rust the window title with
+`set_title`.
+
+Split view (`Ctrl+\` or the toolbar button) shows two full panes side by side, each
+with its own document, scroll position, find, outline, progress line and footer. The
+tab strip is shared: clicking a tab loads it into the focused pane, unless that
+document is already in the other pane, in which case that pane is focused instead. A
+document lives in at most one pane. The divider drags (double-click or `Home` resets
+to 50/50) and collapsing the split keeps the focused pane's document in pane A. A
+`md://reload` event is routed by path to whichever pane is showing that file; a
+background tab is simply re-read when it is opened again.
 
 The strip behaves like a real tablist rather than a row of links: each tab reports
 `aria-selected`, the strip is a single tab stop with a roving `tabindex`, and left/right
@@ -168,8 +180,9 @@ what was open last time.
 
 Editors save atomically (write temp file, rename over the original), which kills
 a watch registered on the file itself. This app therefore watches the parent
-folder, ignores every path that is not the current document, debounces 180 ms of
-event noise, and re-renders in place while preserving the scroll position.
+folder of each loaded document (one watcher entry per path, each filtered to its own
+file and generation), debounces 180 ms of event noise, and re-renders the pane
+showing that path in place while preserving its scroll position.
 
 ### Why the sanitizer is not optional
 
@@ -199,17 +212,18 @@ Flow of a document:
 
 1. `invoke("initial_document")` (or an `md://open` / `md://reload` event) yields
    `{ path, name, dir, html, words, lines, modified, truncated, error }`.
-2. `render()` swaps `html` into the article, then `enhance()` post-processes it:
-   slug + `id` on every heading (so the outline can link to them), tables wrapped
-   in a scroll container, fences wrapped in a block with a language label and a
-   copy button, task-list items classed for styling.
-3. `rewriteLocalImages()` sends relative `img[src]` through
+2. `render(pane, doc, options)` swaps `html` into that pane's article, then
+   `enhance()` post-processes it: slug + `id` on every heading (so the outline can
+   link to them), tables wrapped in a scroll container, fences wrapped in a block with
+   a language label and a copy button, task-list items classed for styling.
+3. `rewriteLocalImages(pane, doc)` sends relative `img[src]` through
    `convertFileSrc()` so `./images/shot.png` is served by Tauri's asset protocol
    (the folder was scoped by Rust when the document opened). `http(s)` images —
    README badges — are left alone.
-4. `buildToc()` fills the outline drawer; a scroll handler drives the reading
-   progress bar and the outline's active item; `updateFooter()` shows the path
-   and timestamp.
+4. `buildToc()` fills the shared outline drawer from the focused pane's headings; a
+   scroll handler per pane drives its own progress line (and the top bar for the
+   focused pane) and the outline's active item; `updateFooter()` shows the path and
+   timestamp in that pane's footer.
 5. `invoke("ready")` reveals the window.
 
 Extras implemented in plain JS:
@@ -226,13 +240,22 @@ Extras implemented in plain JS:
   resize event) rather than whichever control was clicked, so `Win+↑` and a double-click
   on the band keep it honest.
 
-* **The reading surface is the scroll container.** The page itself never scrolls: `html`
-  and `body` are a fixed-height flex column and `#main` scrolls, with the pinned section
-  bar a fixed overlay just below the toolbar. That is what puts the scrollbar below the
-  toolbar and lets the toolbar — the window's title bar — span the full width, with the
-  window buttons flush against the window edge. Everything that reads or moves the reading
-  position goes through the `readingTop()`/`readingTo()` helpers, because scroll events
-  fire on `#main` rather than on the window.
+* **The reading surfaces are the scroll containers.** The page itself never scrolls:
+  `html` and `body` are a fixed-height flex column, `#split` holds one pane in single
+  view and two in split view, and each pane's `.pane-body` (pane A's is still
+  `<main id="main">`) scrolls, with the pinned section bar a fixed overlay just below
+  the toolbar (and, in split view, narrowed to the focused pane's column below its title
+  and progress lines). That is what puts the scrollbar below the toolbar and lets the
+  toolbar — the window's title bar — span the full width, with the window buttons flush
+  against the window edge. Everything that reads or moves the reading position goes
+  through the `readingTop()`/`readingTo()` helpers with a pane, because scroll events
+  fire on each pane body rather than on the window.
+* **Split view** is two pane objects in `app.js`, each with its own article, footer,
+  error card, headings, scroll state and position timer. The focused pane owns the
+  active tab, the outline drawer, the find bar, the pinned title, the top progress bar
+  and the window title; the other pane keeps its own progress line and scroll position.
+  The toolbar's split button (`#btn-split`) and `Ctrl+\` toggle it, and the divider
+  between the panes drags (double-click resets, arrow keys nudge).
 
 * **Preview harness.** `src/index.html`, `styles.css` and `app.js` also run in a
   plain Chromium browser: `node scripts/dev-server.js`, then open

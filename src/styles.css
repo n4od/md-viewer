@@ -7,6 +7,8 @@
   --measure: 46rem;
   --topbar-h: 48px;
   --sticky-h: 0px;
+  --pane-head-h: 30px;
+  --pane-progress-h: 2px;
   --reading-scale: 1;
   --font-ui: ui-sans-serif, "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system,
     "Helvetica Neue", Arial, sans-serif;
@@ -115,14 +117,29 @@ body {
   display: none !important;
 }
 
-/* ---------- the scrolling surface ---------- */
+/* ---------- the split + the scrolling surface ---------- */
 
-/* The page does not scroll; this does. Two things the rest of the sheet relies on: the
- * scrollbar starts below the toolbar rather than beside it, and the toolbar can span the
- * full window width — which is where the window buttons sit.
- * `min-height: 0` is what lets a flex child shrink below its content and actually
- * scroll; without it the column would stretch the body instead. */
-#main {
+/* The body between the toolbar and the bottom edge is the split container: one pane in
+ * single view, two in split view. Each pane is a column of its own title line, progress
+ * line and scrolling body. The page does not scroll; the pane bodies do. Two things the
+ * rest of the sheet relies on: a scrollbar starts below the toolbar rather than beside
+ * it, and the toolbar can span the full window width — which is where the window
+ * buttons sit. `min-height: 0` is what lets a flex child shrink below its content and
+ * actually scroll; without it the column would stretch the body instead. */
+.split {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.pane {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pane-body {
   flex: 1 1 auto;
   min-height: 0;
   position: relative;
@@ -133,6 +150,149 @@ body {
    * does not shift when a short document follows a long one or the settings dialog locks
    * scrolling. */
   scrollbar-gutter: stable;
+}
+
+/* One slim title line per pane, only in split view: the document's name, and which
+ * pane is focused (an accent top edge plus brighter text). */
+.pane-head {
+  flex: none;
+  height: var(--pane-head-h);
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 0 1.1rem;
+  border-bottom: 1px solid var(--line-soft);
+  font: 550 0.72rem/1 var(--font-ui);
+  color: var(--text-faint);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+body.is-split .pane-head {
+  display: flex;
+}
+
+.pane.is-focused .pane-head {
+  color: var(--text);
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.pane-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pane-close {
+  margin-left: auto;
+  flex: none;
+  width: 1.4rem;
+  height: 1.4rem;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: 600 0.85rem/1 var(--font-ui);
+  opacity: 0.45;
+  cursor: pointer;
+}
+
+.pane-close:hover {
+  background: var(--accent-soft);
+  opacity: 1;
+}
+
+.pane-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  opacity: 1;
+}
+
+/* Each pane draws its own reading progress in split view; the fixed line at the very
+ * top of the window is the single-view progress bar. */
+.pane-progress {
+  flex: none;
+  height: var(--pane-progress-h);
+  display: none;
+  background: var(--line-soft);
+  overflow: hidden;
+}
+
+body.is-split .pane-progress {
+  display: block;
+}
+
+.pane-progress span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  opacity: 0.75;
+  transition: width 90ms linear, opacity 200ms ease;
+}
+
+.pane:not(.is-focused) .pane-progress span {
+  opacity: 0.3;
+}
+
+body.is-split #progress {
+  display: none;
+}
+
+.pane-empty {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 2rem;
+  color: var(--text-faint);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.pane-empty p {
+  margin: 0;
+}
+
+.pane-empty .btn-ghost {
+  margin-left: 0;
+}
+
+/* The divider between the two panes: a hairline with a wider invisible grab strip. */
+.divider {
+  flex: none;
+  width: 1px;
+  background: var(--line);
+  cursor: col-resize;
+  position: relative;
+  z-index: 5;
+  touch-action: none;
+}
+
+.divider::before {
+  content: "";
+  position: absolute;
+  inset: 0 -5px;
+}
+
+.divider:hover,
+.divider.dragging,
+.divider:focus-visible {
+  background: var(--accent);
+}
+
+.divider:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* In a pane, the measure is the pane's own width, so the top padding can be tighter. */
+body.is-split .pane .markdown {
+  padding-top: 2.2rem;
 }
 
 /* ---------- scrollbars ---------- */
@@ -333,9 +493,9 @@ body {
   stroke: none;
 }
 
-/* A modal dialog stops the reading surface from scrolling. On #main, because that is the
- * scroll container; the gutter stays reserved so the column does not jump. */
-html.modal-open #main {
+/* A modal dialog stops both reading surfaces from scrolling. On the pane bodies, because
+ * those are the scroll containers; the gutter stays reserved so the column does not jump. */
+html.modal-open .pane-body {
   overflow: hidden;
 }
 
@@ -1519,6 +1679,12 @@ body.has-doc {
   font: 600 0.76rem/1 var(--font-ui);
 }
 
+/* In split view the pinned title sits under the focused pane's title and progress lines,
+ * and app.js narrows it to that pane's column. */
+body.is-split .sticky-head {
+  top: calc(var(--topbar-h) + var(--pane-head-h) + var(--pane-progress-h));
+}
+
 body.has-doc .sticky-head.on {
   display: flex;
 }
@@ -1806,7 +1972,7 @@ body.has-doc .sticky-head.on {
 /* ---------- motion ---------- */
 
 @media (prefers-reduced-motion: reduce) {
-  #main {
+  .pane-body {
     scroll-behavior: auto;
   }
   *,

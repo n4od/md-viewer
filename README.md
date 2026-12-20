@@ -62,6 +62,9 @@ association and exits with 0 or 1, with no UI. Maintenance scripts live in
   left alone.
 - **Several documents, one window.** Tabs, each with its own scroll position, find
   query and document. The strip appears once a second document is open.
+- **Split view.** Two full reading panes side by side, each with its own document,
+  scroll, find and outline. Drag the divider (double-click to reset) or press `Ctrl+\`
+  to toggle; the focused pane owns the active tab, the outline and the find bar.
 - **Follows the file on disk.** The open document is watched; edit it in another editor
   and the view updates, keeping your place.
 - **Yours to adjust.** System/light/dark theme, text size, reading width, reading
@@ -83,8 +86,9 @@ association and exits with 0 or 1, with no UI. Maintenance scripts live in
 | `Ctrl+O` | Open a file |
 | `Ctrl+F` | Find; `Enter` / `Shift+Enter` step through matches, `Esc` closes |
 | `Ctrl+B` | Contents drawer |
+| `Ctrl+\` | Toggle split view |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous document (wraps) |
-| `Ctrl+W` | Close the document you are reading |
+| `Ctrl+W` | Close the document in the focused pane |
 | `Ctrl+R` / `F5` | Reload from disk |
 | `Ctrl+Shift+L` | Cycle *system → light → dark* |
 | `Ctrl` `+` / `-` / `0` | Text size up / down / reset |
@@ -94,7 +98,10 @@ association and exits with 0 or 1, with no UI. Maintenance scripts live in
 | `Esc` | Close the find bar, drawer, lightbox or settings |
 
 Inside the tab strip: `←` `→` move between tabs, `Home` / `End` jump to the first and
-last, and a middle-click closes the tab under the pointer.
+last, and a middle-click closes the tab under the pointer. In split view, clicking a
+pane focuses it; clicking the tab of a document already in the other pane focuses that
+pane instead of opening a second copy. The divider also takes `←` / `→` and `Home`
+(reset) when it has keyboard focus.
 
 ## Requirements
 
@@ -164,7 +171,7 @@ npm run bundle
 ```
 
 CI enforces the constraints as well as the tests: a **frontend size budget**
-(`src/` ≤ 124 KB, `app.js` ≤ 75 KB), the front-end suite in a headless browser,
+(`src/` ≤ 150 KB, `app.js` ≤ 94 KB), the front-end suite in a headless browser,
 `cargo fmt --check`, `cargo clippy -- -D warnings` and `cargo test` on Windows; on
 Ubuntu the same front-end suite runs in headless Chromium alongside
 `cargo check --all-targets` and `cargo test`, so neither the browser suite nor the Rust

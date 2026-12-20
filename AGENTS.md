@@ -28,7 +28,7 @@ useful to anyone changing the internals.
 | :-- | :-- |
 | Fast compile gate | `cargo check --manifest-path src-tauri/Cargo.toml` |
 | All tests | `cargo test --manifest-path src-tauri/Cargo.toml` (39 pass, 1 ignored) |
-| Front-end tests | `node scripts/dev-server.js` → <http://localhost:8123/preview/tests.html> (104 checks, `RESULT: PASS`) |
+| Front-end tests | `node scripts/dev-server.js` → <http://localhost:8123/preview/tests.html> (161 checks, `RESULT: PASS`) |
 | One test | `cargo test --manifest-path src-tauri/Cargo.toml open_command -- --nocapture` |
 | UI iteration | `node scripts/dev-server.js` → <http://localhost:8123/preview/harness.html> |
 | Desktop layout | <http://localhost:8123/preview/wide.html> (1280×900 iframe) |
@@ -41,11 +41,12 @@ useful to anyone changing the internals.
 - `npm install` is needed once for the Tauri CLI (`tauri dev`, `tauri build`). The
   frontend does not need it: `node scripts/dev-server.js` has no dependencies.
 - CI lives in `.github/workflows/ci.yml` and has two jobs. **windows-latest** is the full
-  gate: a **frontend size budget** — `src/` ≤ 124 KB, `app.js` ≤ 75 KB, raised from
+  gate: a **frontend size budget** — `src/` ≤ 150 KB, `app.js` ≤ 94 KB, raised from
   80/46 KB when the 0.2.0 batch reached that ceiling, to 96/56 for tabs and the Phase 4
   items, to 108/62 for the settings panel, to 112/66 for the tab keyboard model and
-  session restore, and to 118/70 for the frameless title bar, and to 124/75 for the
-  updater — then **the front-end
+  session restore, to 118/70 for the frameless title bar, to 124/75 for the updater,
+  and to 150/94 for split view (two full panes with their own scroll, find, outline and
+  progress, a draggable divider, and `Ctrl+\`) — then **the front-end
   tests** in a headless browser, then
   `cargo fmt --check`, `cargo check --all-targets`, `cargo clippy -- -D warnings`, then
   `cargo test`. **ubuntu-latest** installs Tauri's Linux prerequisites, then runs the
@@ -138,14 +139,21 @@ useful to anyone changing the internals.
 - Tabs are frontend state. `tabs`/`activePath` in `app.js` own the strip, and
   `rememberTab()` — called from `render()` — upserts by path, so every route to a
   document (dialog, recent list, link, drop, a second double-click, a reload) lands
-  in it. Rust still tracks exactly one active document: `prepare_document` is the
-  only writer of `Viewer.current`, and switching a tab is just `load_path`, which
-  re-points the watcher, the asset scope and the window title for free. The strip lives
+  in it. `activePath` is the *focused pane's* document: the strip, outline, find bar,
+  pinned title, progress line and window title all follow the focused pane. Split view
+  is two pane objects (`paneA`/`paneB` in `boot()`, each with its own view, article,
+  footer, error card, headings, heading offsets, active heading, render token, scroll
+  state and position timer); `render(pane, doc, options)` and everything under it take
+  the pane, while the reading helpers default to `activePane`. A document lives in at
+  most one pane: clicking the tab of a document already in the other pane focuses that
+  pane instead of reloading it, and opening a document whose path is already shown
+  does the same (`paneShowing`). The strip lives
   **inside the toolbar row** (`#topbar`), hidden unless two documents are open: one band
   of chrome, and `--tabs-h` no longer exists, so nothing docks below the toolbar. The
   offsets that used to add it key off the scroll container instead: headings'
-  `scroll-margin-top` is `calc(var(--sticky-h) + 18px)`, because `#main` is the scroller
-  and starts below the toolbar. Because the window is frameless that row is also the title
+  `scroll-margin-top` is `calc(var(--sticky-h) + 18px)`, because each `.pane-body`
+  scroller starts below the toolbar (and, in split view, below the pane's own title and
+  progress lines). Because the window is frameless that row is also the title
   bar, so the name the strip carries at two documents is carried by `.win-title` at
   one — `renderTabs()` sets both, and `title.hidden = multiple` is the switch. A tab is
   a wrapper holding two sibling buttons, because a
@@ -199,16 +207,36 @@ useful to anyone changing the internals.
   (`start-dragging`, `minimize`, `toggle-maximize`, `close`) — `is-maximized` and
   `internal-toggle-maximize` are already in `core:window:default`. The webview can still
   do nothing else; keep it that way rather than adding `core:window:default` wholesale.
-- **The page does not scroll; `#main` does.** `html`/`body` are a fixed-height flex column
-  and `#main` is the only scroll container. That is what puts the scrollbar below the
-  toolbar instead of beside it, and what lets the toolbar span the full window width — so
-  the window buttons sit flush against the window edge. Three consequences: the scroll
-  listener is on `#main` (scroll events do not bubble), `headingTops` reads `offsetTop`
-  relative to `#main` (which is positioned, so it *is* the `offsetParent`), and every read
-  or move of the reading position goes through `readingTop()`/`readingHeight()`/`readingTo()`/
-  `readingOffset()` in `app.js` — never `window.scrollY`, which no longer means anything.
-  The pinned bar stays a `position: fixed` overlay below the toolbar (out of flow, so it
-  never shifts the text), and the settings dialog's scroll lock is `html.modal-open #main`.
+- **The page does not scroll; the pane bodies do.** `html`/`body` are a fixed-height flex
+  column, `#split` holds one pane in single view and two in split view, and each pane's
+  `.pane-body` (pane A's is still `<main id="main">`) is its own scroll container. That
+  is what puts the scrollbar below the toolbar instead of beside it, and what lets the
+  toolbar span the full window width — so the window buttons sit flush against the
+  window edge. Three consequences: the scroll listener is on each pane body (scroll
+  events do not bubble), `headingTops` reads `offsetTop` relative to that body (which
+  is positioned, so it *is* the `offsetParent`), and every read or move of the reading
+  position goes through `readingTop()`/`readingHeight()`/`readingTo()`/`readingOffset()`
+  in `app.js`, with the pane passed explicitly for a background render and the focused
+  pane as the default — never `window.scrollY`, which no longer means anything. The
+  pinned bar stays a `position: fixed` overlay below the toolbar (out of flow, so it
+  never shifts the text); in split view it is narrowed to the focused pane's column
+  (`positionSticky()`) and sits below that pane's title and progress lines. The settings
+  dialog's scroll lock is `html.modal-open .pane-body`.
+- **Split view.** `#btn-split` / `Ctrl+\` toggles it (`openSplit`/`collapseSplit`).
+  Opening fills pane B with the next open tab, or its empty state when there is none;
+  collapsing keeps the focused pane's document in pane A and clears pane B (the tab
+  stays in the strip). `#divider` is a pointer-captured drag (double-click or `Home`
+  resets to 50/50, arrows nudge), with a 240px minimum pane width. The outline, find
+  bar and pinned title are shared chrome driven by the focused pane; each pane still
+  has its own progress line, title line, close button and footer.
+- **Rust watches every loaded document, not just one.** `Viewer.watchers` maps path to
+  `(RecommendedWatcher, generation)`; `prepare_document` replaces the entry for that
+  path, `release_path` drops one when its tab closes, and a watcher thread only emits
+  `md://reload` while its generation is still the live entry. The frontend routes a
+  reload by `event.payload.path` to whichever pane is showing it (a background tab
+  simply re-reads when opened). `set_title` mirrors the focused pane's document into
+  the native title bar; `open_link` takes an optional `base` path so relative links
+  resolve against the pane they were clicked in.
 - Drag & drop arrives at `.on_window_event` as `tauri::WindowEvent::DragDrop`, **not**
   `WebviewEvent::DragDrop`. The two only differ for a separate child webview
   (`WebviewKind::WindowChild`, which needs Tauri's `unstable` feature): this window's

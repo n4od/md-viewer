@@ -8,6 +8,45 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Changes land under `[Unreleased]` first, in whichever of *Added*, *Changed*,
 *Fixed* or *Removed* fits; cutting a release renames that section to the version.
 
+## [0.9.0] - 2026-12-20
+
+### Added
+
+- **Split view: two full reading panes side by side.** The new split button in the
+  toolbar, or `Ctrl+\`, opens a second pane. Each pane is a complete reader with its own
+  document, scroll position, find, progress line, footer and title line; the focused pane
+  (marked by an accent top edge) owns the active tab in the shared strip, the outline
+  drawer, the find bar, the pinned section heading and the window title.
+- **The tab strip understands panes.** Clicking a tab whose document is already in the
+  other pane focuses that pane instead of loading a second copy; clicking any other tab
+  loads it into the focused pane, and opening a file that is already on screen does the
+  same. Splitting with only one document open gives the new pane an *Open a Markdown
+  file* empty state instead of duplicating the file; with another tab open it shows the
+  next document straight away.
+- **The divider drags.** Drag it to size the panes (240 px minimum), double-click it or
+  press `Home` to return to 50/50, or nudge it with the arrow keys when it has focus.
+  Closing the last document in a pane folds the split back to a single full-width pane
+  showing the focused pane's document.
+- **Live reload follows every open document.** Rust keeps a watcher per loaded document
+  rather than only for the last file opened, and the frontend routes each `md://reload`
+  event by path to whichever pane is showing it. Relative links resolve against the
+  document they were clicked in rather than the last file Rust loaded.
+
+### Changed
+
+- **The Rust watcher and title APIs moved with split view.** `Viewer.watchers` maps each
+  loaded path to its watcher and generation, `release_path` drops a watcher when its tab
+  closes, `set_title` mirrors the focused pane into the native title bar, and
+  `open_link` accepts an optional `base` document path for relative links.
+- **The front-end size budget moved 124/75 → 150/94 KB** for split view: two per-pane
+  reader states, pane focus/tab routing, the divider drag and per-pane progress, find
+  and outline wiring. `src/` is 143.8 KB of 150 and `app.js` 89.6 KB of 94 — still no
+  framework, no bundler and no frontend dependency.
+- **The front-end suite grew from 104 to 161 checks**, adding split-view coverage for
+  focus switching, tab routing, per-pane find and outline, per-pane scroll/progress,
+  reload routing, the divider and closing a pane's document. The docs, architecture
+  notes and `AGENTS.md` describe the pane model.
+
 ## [0.8.5] - 2026-12-10
 
 ### Fixed
